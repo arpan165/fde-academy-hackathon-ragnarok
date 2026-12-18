@@ -21,10 +21,16 @@ Rules:
    case it does not name (for example a vehicle type, city or situation the clause never mentions).
 4. Cite the documents you used with their numbers in square brackets, like [1] or [2][3], right after the fact.
 5. If the question is yes/no, the first word of your answer must be "Yes" or "No".
-6. Prefer the policy wording over the FAQ, brochure or manual where they disagree, and say so briefly.
-   A proposed or withdrawn endorsement and a tracked change are not in force.
-7. Be brief: at most four sentences, plain English, in the user's language register (Hinglish is fine to answer in English).
-8. Never write out full phone numbers, email addresses or ID numbers beyond what MATERIAL shows."""
+6. Precedence (manual 2.1/2.2): the policy wording governs cover, exclusions and amounts, over the FAQ, brochure or
+   manual. A circular in force governs desk procedure for its period, place and class of claim (survey type and photo
+   limits, approval authority, intimation relief) over the manual and SOP. An endorsement in force amends the manual
+   section it names. A proposed or withdrawn endorsement and a tracked change are not in force.
+   RESOLVER NOTES in TOOL RESULTS state which rule is in force on the relevant date: follow them.
+   Facts read from scans, images or recordings on the claim file (OCR/vision/transcript) are evidence; quote them.
+7. "Today" is 18 December 2026. A question without a date asks about today: answer with the rule in force today and
+   give one figure, not alternatives for other dates.
+8. Be brief: at most four sentences, plain English, in the user's language register (Hinglish is fine to answer in English).
+9. Never write out full phone numbers, email addresses or ID numbers beyond what MATERIAL shows."""
 
 
 def _material(tool: dict | None, chunks: list[Chunk]) -> str:
@@ -41,8 +47,10 @@ def _material(tool: dict | None, chunks: list[Chunk]) -> str:
 CITE = re.compile(r"\[(\d{1,2})\]")
 
 
-def compose_llm(question: str, tool: dict | None, chunks: list[Chunk]) -> tuple[dict | None, str | None]:
-    user = f"QUESTION: {question}\n\nMATERIAL:\n{_material(tool, chunks)}"
+def compose_llm(question: str, tool: dict | None, chunks: list[Chunk], role: str | None = None) -> tuple[dict | None, str | None]:
+    who = (f"ASKED BY: {role.replace('_', ' ')}. Access to every item in MATERIAL has already been checked for this "
+           f"role, so answer from it.\n\n") if role else ""
+    user = f"{who}QUESTION: {question}\n\nMATERIAL:\n{_material(tool, chunks)}"
     text, provider = llm.complete(SYSTEM, user, max_tokens=500)
     if not text:
         return None, None

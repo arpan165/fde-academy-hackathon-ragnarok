@@ -135,6 +135,20 @@ def evidence(question: str, ctx: AuthContext, filters: dict | None = None, k: in
             context[key] = val
     q = build_query(question, ctx, f, **context)
     ev = get_hybrid().retrieve(question, q, k=k)
+    claim = (re.search(r"\bCL-\d{2}-\d{7}\b", question.upper()) or [None])[0] or claim_no
+    if claim and ctx.can_see_claim(claim):
+        # The claim file: records about this claim (letters, chats, field notes, recordings) are evidence for any
+        # question about it, even when the question does not name the record ("does it need a physical survey?").
+        from app.rag.models import RetrievalResult
+        from app.rag.retrieval import allowed, mask_for_role
+        have = {x.chunk.chunk_id for x in ev.chunks}
+        recs = [c for c in get_hybrid().chunks if c.metadata.claim_no == claim and c.chunk_id not in have
+                and c.metadata.document_role in ("customer_chat", "customer_letter", "field_note", "call_recording",
+                                                 "fax", "siu_report") and c.metadata.status != "unavailable"
+                and allowed(c, RetrievalQuery(**{**q.__dict__, "text": claim}))[0]]
+        ev.chunks = ev.chunks[:5] + [RetrievalResult(chunk=mask_for_role(c, ctx.role), score=0.0, reason="claim file")
+                                     for c in recs[:3]] + ev.chunks[5:]
+        ev.citations = list(dict.fromkeys(x.chunk.citation for x in ev.chunks))
     if expand and AMOUNT_Q.search(question):
         # The claim's add-ons matter only for amount questions: add their best clauses beside the main evidence.
         extra = get_hybrid().retrieve(question, RetrievalQuery(**{**q.__dict__, "text": f"{expand} {question}"}), k=3)

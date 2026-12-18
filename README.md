@@ -50,7 +50,10 @@ cp app/.env.example app/.env        # then paste your keys into app/.env
 python -m app.main                  # serves http://localhost:8000/ask
 ```
 
-[Change these lines if your start command is different. The judges run exactly what is written here.]
+Environment (`app/.env`, never committed): `OPENROUTER_API_KEY` (free models), `ANTHROPIC_API_KEY` (Claude, optional,
+used when the free models fail; `CLAUDE_MODEL` defaults to `claude-opus-5-5`), `GROQ_API_KEY` (optional),
+`SIU_PDF_PASSWORD` (opens the SIU file for claims managers at runtime). Offline extraction for scans, images and
+audio: `python -m app.rag.extract` (needs Tesseract + Poppler; `faster-whisper` for audio).
 
 ## Results
 

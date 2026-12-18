@@ -21,6 +21,8 @@ DEFAULT_CHAIN = ",".join([
     "https://openrouter.ai/api/v1|nvidia/nemotron-3.5-lightning:free|OPENROUTER_API_KEY",
     "https://openrouter.ai/api/v1|google/gemma-4-31b-it:free|OPENROUTER_API_KEY",
     "https://openrouter.ai/api/v1|nvidia/nemotron-3.5-super-vl:free|OPENROUTER_API_KEY",
+    # Claude via the official Anthropic SDK (app/core/llm_claude.py); used when the free models above fail.
+    "anthropic|" + os.environ.get("CLAUDE_MODEL", "claude-opus-5-5") + "|ANTHROPIC_API_KEY",
 ])
 TIMEOUT_S = float(os.environ.get("LLM_TIMEOUT_S", 8))
 COOLDOWN_S = 60
@@ -52,10 +54,18 @@ def complete(system: str, user: str, max_tokens: int = 600, json_mode: bool = Fa
         api_key = os.environ.get(key_env, "") if key_env != "NONE" else "none"
         if not api_key:
             continue
-        label = f"{base_url.split('//')[1].split('/')[0]}:{model}"
+        label = f"anthropic:{model}" if base_url == "anthropic" else f"{base_url.split('//')[1].split('/')[0]}:{model}"
         if _cooldown.get(label, 0) > time.time() or _cooldown.get(key_env, 0) > time.time():
             continue
         try:
+            if base_url == "anthropic":
+                from app.core import llm_claude
+                text = llm_claude.complete(system, user, max_tokens=max_tokens, json_mode=json_mode, model_id=model)
+                if not text:
+                    raise ValueError("empty completion or refusal")
+                with _lock:
+                    _cache[key] = (text, label)
+                return text, label
             client = OpenAI(base_url=base_url, api_key=api_key, timeout=TIMEOUT_S, max_retries=0)
             kwargs = dict(model=model, temperature=0, max_tokens=max_tokens,
                           messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])

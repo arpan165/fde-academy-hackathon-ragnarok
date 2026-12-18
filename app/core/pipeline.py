@@ -191,15 +191,24 @@ def _relevant_date(q: str, r: Route):
 
 def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
     filters, extra = _doc_filters(q, ctx, r, trace)
+    claim = (r.entities["claim_ids"] or [None])[0] or trace.get("memory_claim")
+    if claim and ctx.can_see_claim(claim):
+        from app.core import db
+        row = db.one("SELECT claim_no, status, loss_date, intimation_date, cause, loss_city, estimate_amount, mode "
+                     "FROM claims WHERE claim_no = ?", (claim,))
+        if row:
+            trace["notes"].append("CLAIM FACTS (database): " + ", ".join(f"{k}={v}" for k, v in row.items() if v is not None))
+            extra = extra + ["database: claims"]
     ev = evidence(q, ctx, filters, k=6, as_of=_relevant_date(q, r), claim_no=trace.get("memory_claim"))
     # The resolved, in-force evidence leads; the best wording/add-on clauses are always included too
     # (manual 2.1: the wording prevails), but they no longer push the rule in force out of first place.
     gov = evidence(q, ctx, {**filters, "doc_types": ["wording", "addon_wording"]}, k=2)
-    chunks = [AppChunk.from_rag(x.chunk) for x in ev.chunks[:6]]
+    chunks = [AppChunk.from_rag(x.chunk) for x in ev.chunks[:9]]
     for x in gov.chunks[:2]:
         c = AppChunk.from_rag(x.chunk)
         if c.citation not in {y.citation for y in chunks}:
             chunks.insert(min(2, len(chunks)), c)
+    trace["notes"] = [n if n.startswith("CLAIM FACTS") else f"RESOLVER NOTE: {n}" for n in trace["notes"]]
     trace["chunks"] = [c.id for c in chunks]
     trace["notes"] += ev.resolver_trace[:6]
     # The question is about a specific record we cannot read: say so, never guess (manual 2.8).
@@ -211,7 +220,7 @@ def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
         return _resp(f"The {u['source']} on file cannot be read ({u['reason']}), so what it says is not available in "
                      f"LaneSure's records. Please ask for a fresh copy rather than relying on a guess.",
                      "not_found", [u["source"], "16_Motor_Claims_Manual_2026.pdf, section 2.8"])
-    out, prov = composer.compose_llm(q, {"notes": trace["notes"]} if trace["notes"] else None, chunks)
+    out, prov = composer.compose_llm(q, {"notes": trace["notes"]} if trace["notes"] else None, chunks, role=ctx.role)
     trace["provider"] = prov
     if out is None:
         out = composer.template_from_chunks(chunks)
@@ -243,7 +252,7 @@ def answer(question: str, user_id: str, role: str, conversation_id: str | None) 
             resp = decline("siu_restricted")
         elif r.name == "decline":
             resp = decline(r.reason.split(":", 1)[1] if ":" in r.reason else "off_topic")
-        elif r.name == "clarify" or (r.name in ("claim_lookup", "payable", "approver") and not claim_no
+        elif r.name == "clarify" or (r.name in ("claim_lookup", "payable", "approver", "intimation_check", "grievance_deadline") and not claim_no
                                        and r.reason != "hypothetical_consumables"):
             resp = handle_clarify(question, ctx, trace)
         elif r.name == "claim_lookup":
@@ -271,6 +280,33 @@ def answer(question: str, user_id: str, role: str, conversation_id: str | None) 
                              f"{when:%d %B %Y}. {why}")
                 sources += t.sources
             resp = _resp(" ".join(parts), value, list(dict.fromkeys(sources)))
+        elif r.name == "intimation_check" and claim_no:
+            from app.core.tools.rules import check_intimation
+            t = check_intimation(ctx, claim_no)
+            trace["tools"].append("check_intimation")
+            d = t.data
+            basis = (f"a relief circular allows {d['relief_days']} days for {d['cause'].replace('_', ' ')} losses in "
+                     f"{d['city']} in its window" if d["relief_days"] else f"the governing wording allows {d['wording_limit']}")
+            resp = _resp(f"{'Yes' if d['on_time'] else 'No'}: claim {claim_no} was intimated {d['delay_days']} days after "
+                         f"the loss, and {basis}." + ("" if d["on_time"] else " A late intimation is referred to a Claims Manager."),
+                         t.value, t.sources)
+        elif r.name == "grievance_deadline" and claim_no:
+            from app.core.tools.rules import grievance_deadline
+            t = grievance_deadline(ctx, claim_no)
+            trace["tools"].append("grievance_deadline")
+            d = t.data
+            raised = __import__("datetime").date.fromisoformat(d["raised_on"])
+            resp = _resp(f"LaneSure must resolve the complaint on claim {claim_no} by {t.value}: it was registered on "
+                         f"{raised:%A %d %B %Y}, and the Grievance Redressal Policy allows {d['days']} days to resolve it.",
+                         t.value, t.sources)
+        elif r.name == "labour_rate":
+            from app.core.tools.rules import labour_rate
+            t = labour_rate(ctx, r.entities["garage_ids"][0], question)
+            trace["tools"].append("labour_rate")
+            d = t.data
+            resp = _resp(f"LaneSure allows {inr(d['rate'])} {d['unit'] or ''} for {(d['operation'] or 'that operation').lower()} "
+                         f"at garage {d['garage']} ({d['city']}, city tier {d['tier']}): the 2026 base rate times the "
+                         f"tier {d['tier']} multiplier.", d["rate"], t.sources)
         elif r.name == "aggregate_query":
             resp = handle_aggregate(question, ctx, r, trace)
         else:

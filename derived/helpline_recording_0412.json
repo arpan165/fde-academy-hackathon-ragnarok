@@ -2,9 +2,195 @@
  "source_file": "helpline_recording_0412.wav",
  "source_path": "data/documents/19_Helpline_Recordings/helpline_recording_0412.wav",
  "sha256": "0d3e18f878a8b07409267ace5a3e559604c9e5fa37b2449ae7cae2b7d60ad8ea",
- "method": "none",
- "status": "unavailable",
- "reason": "audio transcription (faster-whisper) not installed on the extraction machine",
- "units": [],
- "created": "2026-12-19T02:56:50"
+ "method": "faster-whisper:small",
+ "status": "ok",
+ "reason": null,
+ "units": [
+  {
+   "timestamp": "00:00",
+   "kind": "segment",
+   "text": "Thank you for calling Lane-Sher General Insurance.",
+   "confidence": 77.5,
+   "confidence_label": "medium"
+  },
+  {
+   "timestamp": "00:03",
+   "kind": "segment",
+   "text": "This call is recorded for quality.",
+   "confidence": 77.5,
+   "confidence_label": "medium"
+  },
+  {
+   "timestamp": "00:06",
+   "kind": "segment",
+   "text": "My name is Priya.",
+   "confidence": 77.5,
+   "confidence_label": "medium"
+  },
+  {
+   "timestamp": "00:08",
+   "kind": "segment",
+   "text": "How can I help you today?",
+   "confidence": 77.5,
+   "confidence_label": "medium"
+  },
+  {
+   "timestamp": "00:11",
+   "kind": "segment",
+   "text": "Hi Priya.",
+   "confidence": 77.5,
+   "confidence_label": "medium"
+  },
+  {
+   "timestamp": "00:12",
+   "kind": "segment",
+   "text": "This is Rajesh Menkha.",
+   "confidence": 77.5,
+   "confidence_label": "medium"
+  },
+  {
+   "timestamp": "00:14",
+   "kind": "segment",
+   "text": "I'm calling about my car claim.",
+   "confidence": 77.5,
+   "confidence_label": "medium"
+  },
+  {
+   "timestamp": "00:17",
+   "kind": "segment",
+   "text": "The claim number is CL-26-0003158.",
+   "confidence": 77.5,
+   "confidence_label": "medium",
+   "normalised": [
+    "1 claim number(s) normalised to CL-NN-NNNNNNN"
+   ]
+  },
+  {
+   "timestamp": "00:23",
+   "kind": "segment",
+   "text": "Thank you, Mr. Mehta.",
+   "confidence": 77.5,
+   "confidence_label": "medium"
+  },
+  {
+   "timestamp": "00:26",
+   "kind": "segment",
+   "text": "Could you confirm the registration number of the vehicle?",
+   "confidence": 86.0,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:30",
+   "kind": "segment",
+   "text": "MH-01 FL-3631.",
+   "confidence": 86.0,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:34",
+   "kind": "segment",
+   "text": "It's a Tatan Nexon.",
+   "confidence": 86.0,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:37",
+   "kind": "segment",
+   "text": "Thank you.",
+   "confidence": 86.0,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:38",
+   "kind": "segment",
+   "text": "I can see the claim.",
+   "confidence": 86.0,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:40",
+   "kind": "segment",
+   "text": "It has been assessed and is waiting for approval.",
+   "confidence": 86.0,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:44",
+   "kind": "segment",
+   "text": "It has been waiting since September.",
+   "confidence": 86.0,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:46",
+   "kind": "segment",
+   "text": "Nobody calls me back.",
+   "confidence": 86.0,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:49",
+   "kind": "segment",
+   "text": "I want to make a formal complaint about this delay.",
+   "confidence": 86.0,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:53",
+   "kind": "segment",
+   "text": "I am sorry about the delay, Mr. Mehta.",
+   "confidence": 91.4,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "00:56",
+   "kind": "segment",
+   "text": "I have registered your complaint on this call today, Wednesday, the 9th of December.",
+   "confidence": 91.4,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "01:02",
+   "kind": "segment",
+   "text": "The grievance team will contact you within the timelines in our grievance policy.",
+   "confidence": 91.4,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "01:08",
+   "kind": "segment",
+   "text": "Fine.",
+   "confidence": 91.4,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "01:09",
+   "kind": "segment",
+   "text": "Please make sure someone actually calls me.",
+   "confidence": 91.4,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "01:13",
+   "kind": "segment",
+   "text": "I will note that.",
+   "confidence": 91.4,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "01:14",
+   "kind": "segment",
+   "text": "Thank you for calling Lane-Sher.",
+   "confidence": 91.4,
+   "confidence_label": "high"
+  },
+  {
+   "timestamp": "01:17",
+   "kind": "segment",
+   "text": "Goodbye.",
+   "confidence": 91.4,
+   "confidence_label": "high"
+  }
+ ],
+ "created": "2026-12-19T03:52:32"
 }

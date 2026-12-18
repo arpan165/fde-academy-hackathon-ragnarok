@@ -165,6 +165,12 @@ def extract_pdf(path: Path, cfg: IngestionConfig, password: str | None = None) -
     except Exception as e:
         return [], f"damaged or unreadable PDF ({type(e).__name__})"
     derived = read_derived(cfg, path)
+    if derived and derived.get("units") and "scanned" in path.name.lower():
+        ocr_pages = {du.get("page") for du in derived["units"] if du.get("text")}
+        for u in units:
+            if u["page"] in ocr_pages and u["text"].strip():
+                log.info(json.dumps({"ingest": f"{path.name} p{u['page']}: embedded text layer replaced by own OCR"}))
+                u["text"] = ""  # the scan's hidden text layer disagreed with the image (e.g. Rs 1,60,000 vs ₹1,00,000)
     has_text = any(u["text"].strip() for u in units)
     if derived and derived.get("units"):
         # Offline OCR/vision supplements pages without a text layer and embedded images (e.g. a table image).
@@ -173,6 +179,10 @@ def extract_pdf(path: Path, cfg: IngestionConfig, password: str | None = None) -
                 continue
             target = next((u for u in units if u["page"] == du.get("page")), None)
             if target and target["text"].strip() and du.get("kind") != "image":
+                continue
+            if target and target["text"].strip() == "" and "scanned" in path.name.lower():
+                target["text"] = du["text"]
+                target.update(method=derived.get("method", "ocr"), confidence=du.get("confidence_label", "medium"))
                 continue
             units.append({"text": du["text"], "page": du.get("page"), "method": derived.get("method", "ocr"),
                           "confidence": du.get("confidence_label", "medium"), "kind": du.get("kind", "page")})
@@ -340,7 +350,9 @@ def region_of(city: str | None) -> str | None:
 def enrich(text: str, base: dict, doc: dict) -> dict:
     """Chunk-level metadata from the chunk's own text. Returns field overrides plus null_reasons."""
     out, reasons = {}, {}
-    if (m := CLAIM_RE.search(text)) or (m := CLAIM_RE.search(base["source_file"])):
+    # ids split across OCR lines ("CL-\n26-0001886") and ids inside file names ("chat_screenshot_CL-26-...") count too
+    joined = re.sub(r"\b(CL|LS-PC)-\s*\n\s*(\d)", r"\1-\2", text)
+    if (m := CLAIM_RE.search(joined)) or (m := CLAIM_RE.search(base["source_file"].replace("_", " "))):
         out["claim_no"] = m.group(0)
     if m := POLICY_RE.search(text):
         out["policy_no"] = m.group(0)
@@ -459,7 +471,7 @@ def _meta(path: Path, rel: str, doc: dict, **kw) -> EvidenceMetadata:
 
 
 def unavailable_chunk(path: Path, rel: str, doc: dict, reason: str) -> Chunk:
-    claim = CLAIM_RE.search(path.name)
+    claim = CLAIM_RE.search(path.name.replace("_", " "))
     ds = dates_in(path.name.replace("_", " ")) or [f"{y}-{m}-{d}" for y, m, d in ISO_DATE.findall(path.name)]
     long = ""
     if ds:
@@ -468,7 +480,7 @@ def unavailable_chunk(path: Path, rel: str, doc: dict, reason: str) -> Chunk:
     desc = (f"{path.name}: {doc['document_role'].replace('_', ' ')}"
             + (f" for claim {claim.group(0)}" if claim else "") + (f", dated {ds[0]}{long}" if ds else "")
             + f". Not readable: {reason}. Its contents are unknown and must not be guessed.")
-    garage = GARAGE_RE.search(path.name)
+    garage = GARAGE_RE.search(path.name.replace("_", " "))
     meta = _meta(path, rel, {**doc, "status": "unavailable", "evidence_type": "unavailable"}, parent_id=source_id(path),
                  claim_no=claim.group(0) if claim else None, garage_id=garage.group(0) if garage else None, issued_date=ds[0] if ds else doc.get("issued_date"),
                  extraction_method="unavailable", extraction_confidence="none",
@@ -544,6 +556,28 @@ def chunks_for_units(path: Path, rel: str, doc: dict, units: list[dict]) -> list
     return chunks
 
 
+def eval_formula(formula: str, wb, sheet) -> float | None:
+    """Evaluate simple spreadsheet formulas (cell refs, cross-sheet refs, + - * /, ROUND). Anything else -> None."""
+    expr = formula.lstrip("=")
+
+    def ref(m):
+        sh = m.group(1) or m.group(2)
+        ws = wb[sh] if sh else sheet
+        v = ws[m.group(3).replace("$", "")].value
+        if isinstance(v, str) and v.startswith("="):
+            v = eval_formula(v, wb, ws)
+        return repr(float(v)) if isinstance(v, (int, float)) else "None"
+
+    expr = re.sub(r"(?:'([^']+)'!|([A-Za-z_][\w]*)!)?(\$?[A-Z]{1,2}\$?\d+)", ref, expr)
+    expr = re.sub(r"\bROUND\(", "_round(", expr, flags=re.I)
+    if "None" in expr or not re.fullmatch(r"[\d\s.+\-*/(),_round]+", expr):
+        return None
+    try:
+        return eval(expr, {"__builtins__": {}}, {"_round": lambda x, n=0: round(x + 1e-9, int(n))})  # noqa: S307
+    except Exception:
+        return None
+
+
 def chunks_for_xlsx(path: Path, rel: str, doc: dict) -> list[Chunk]:
     """One chunk per row: sheet, visibility, headers, cached values and formula text. Hidden sheets included and flagged."""
     from openpyxl import load_workbook
@@ -573,7 +607,15 @@ def chunks_for_xlsx(path: Path, rel: str, doc: dict) -> list[Chunk]:
                 continue
             cells = rows_f[i]
             formulas = [f"{c.coordinate}: {c.value}" for c in cells if isinstance(c.value, str) and c.value.startswith("=")]
-            pairs = [f"{h or f'col{j + 1}'} = {v}" for j, (h, v) in enumerate(zip(headers, vals)) if v is not None]
+            computed = {}
+            for j, c in enumerate(cells):
+                if vals[j] is None and isinstance(c.value, str) and c.value.startswith("="):
+                    v = eval_formula(c.value, wb_f, ws_f)
+                    if v is not None:
+                        computed[j] = int(v) if float(v).is_integer() else v
+            vals = [computed.get(j, v) for j, v in enumerate(vals)]
+            pairs = [f"{h or f'col{j + 1}'} = {v}" + (" (computed from formula)" if j in computed else "")
+                     for j, (h, v) in enumerate(zip(headers, vals)) if v is not None]
             text = (f"{path.name} | sheet {ws_f.title}{' (' + ws_f.sheet_state + ')' if hidden else ''}"
                     + (f" | {title}" if title else "") + f"\n{'; '.join(pairs)}"
                     + (f"\nformulas: {'; '.join(formulas)}" if formulas else ""))

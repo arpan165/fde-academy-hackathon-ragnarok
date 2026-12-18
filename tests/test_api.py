@@ -31,3 +31,11 @@ def test_unknown_role_refused():
     assert r["refused"] is True
 def test_health_alias():
     assert client.get("/health").json() == {"ok": True}
+
+
+def test_claude_in_chain_only_with_key(monkeypatch):
+    from app.core import llm
+    assert any(b == "anthropic" for b, _, _ in llm.chain())
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_CHAIN", "anthropic|claude-opus-5-5|ANTHROPIC_API_KEY")
+    assert llm.complete("s", "u-no-key") == (None, None)  # skipped, no call made

@@ -2,7 +2,30 @@
 
 ## Scorecard
 
-### v0 run, 2026-12-19 00:51 IST (commit e157f95, local `http://127.0.0.1:8000/ask`)
+### Branch `feat/rag-pipeline`, 2026-12-19 04:20 IST (local `http://127.0.0.1:8002/ask`)
+
+**110 of 110 checked points** (44 of 44 scenarios), plus voice D9 (4) in the video. Full table in [SCORECARD.md](SCORECARD.md).
+
+| Level | v0 (main, 00:51) | This branch |
+|---|---|---|
+| Level 1 | 7 of 7 | 7 of 7 |
+| Level 2 | 22 of 28 | 28 of 28 |
+| Level 3 | 30 of 51 | 51 of 51 |
+| Level 4 | 8 of 24 | 24 of 24 |
+| **Total** | **67** | **110** |
+
+24 of 53 answers were phrased by Claude Opus 5.5 (the free OpenRouter models were over their daily cap and were
+skipped); 29 came from code (calculator, SQL tools, rules read from circulars, declines). Median answer 6 ms, slowest
+6.0 s. With the LLM switched off (template answers) main and this branch both score 52, so the retrieval changes
+lose nothing when no model is available.
+
+What moved the score: offline OCR / vision / audio into `derived/` (D8, E1, E2, E3, E4, E5, E6, E9), the supersession
+resolver and endorsement linking (F1, F6, F7), records attached to their claim (E8, E9b), runtime SIU decryption for
+managers (E7a), formula evaluation for the hidden-sheet rate card (E11), and rule tools that read limits from the
+in-force circulars instead of hard-coding them (intimation relief, approval limits, complaint deadline, labour rate).
+
+
+### Earlier: v0 run, 2026-12-19 00:51 IST (commit e157f95, local `http://127.0.0.1:8000/ask`)
 
 **67 of 110 checked points** (30 of 44 scenarios), plus voice D9 (4) in the video. Full table in [SCORECARD.md](SCORECARD.md).
 

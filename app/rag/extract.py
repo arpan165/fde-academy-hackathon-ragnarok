@@ -78,10 +78,31 @@ def redact_ids(text: str) -> str:
     return text
 
 
+RUPEE_MISREAD = [(re.compile(r"[%¥]\s?(?=\d{1,3}(?:,\d{2,3})+\b)"), "₹"),          # %5,00,000 / ¥75,000
+                 (re.compile(r"(?<=\bup to )2 (?=\d{1,2},\d{2},\d{3}\b)"), "₹"),  # "up to 2 1,00,000"
+                 (re.compile(r"(?<=\babove )% ?(?=\d)"), "₹")]
+SPOKEN_CLAIM = re.compile(r"\bCL-?(\d{2})-?(\d{7})\b")
+
+
+def normalise(text: str) -> tuple[str, list[str]]:
+    """OCR/ASR clean-ups that change formatting only, never digits: misread ₹ signs, spoken claim numbers."""
+    notes = []
+    for rx, rep in RUPEE_MISREAD:
+        text, n = rx.subn(rep, text)
+        if n:
+            notes.append(f"{n} misread rupee sign(s) normalised")
+    text, n = SPOKEN_CLAIM.subn(lambda m: f"CL-{m.group(1)}-{m.group(2)}", text)
+    if n:
+        notes.append(f"{n} claim number(s) normalised to CL-NN-NNNNNNN")
+    return text, notes
+
+
 def record(path: Path, method: str, units: list[dict], reason: str | None = None) -> dict:
     for u in units:
         if u.get("text"):
-            u["text"] = redact_ids(u["text"])
+            u["text"], notes = normalise(redact_ids(u["text"]))
+            if notes:
+                u["normalised"] = notes
     ok = any(u.get("text") for u in units)
     if not ok and not reason:
         reasons = [u.get("unreadable") for u in units if u.get("unreadable")]
@@ -153,7 +174,17 @@ def extract_audio(path: Path) -> dict:
         return record(path, "none", [], "audio transcription (faster-whisper) not installed on the extraction machine")
     from faster_whisper import WhisperModel
     model = WhisperModel(os.environ.get("WHISPER_MODEL", "small"), device="cpu", compute_type="int8")
-    segments, info = model.transcribe(str(path), language="en", vad_filter=True)
+    audio = str(path)
+    if path.suffix.lower() == ".wav":  # plain PCM: read it directly (avoids a PyAV dependency mismatch)
+        import wave
+        import numpy as np
+        with wave.open(str(path)) as w:
+            if w.getsampwidth() == 2 and w.getframerate() == 16000:
+                pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+                if w.getnchannels() > 1:
+                    pcm = pcm.reshape(-1, w.getnchannels()).mean(axis=1)
+                audio = pcm.astype(np.float32) / 32768.0
+    segments, info = model.transcribe(audio, language="en", vad_filter=False)
     units = []
     for s in segments:
         conf = max(0.0, min(100.0, 100 * (1 + s.avg_logprob)))  # rough 0-100 from average log-probability
@@ -172,6 +203,15 @@ VISION_PROMPT = ("Transcribe all text in this image exactly as written, line by 
 def extract_vision(path: Path) -> dict:
     """One call to a free vision model on OpenRouter (key from app/.env). Stored as method vision_llm."""
     import app.core.config  # noqa: F401  loads app/.env
+    mime = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        from app.core import llm_claude
+        try:
+            text = llm_claude.describe_image(path.read_bytes(), mime, VISION_PROMPT)
+        except Exception as e:
+            return record(path, f"vision_llm:{llm_claude.model()}", [], f"vision model failed ({type(e).__name__})")
+        unit = {"page": 1, "kind": "image", "text": text, "confidence": None, "confidence_label": "medium"}
+        return record(path, f"vision_llm:{llm_claude.model()}", [unit] if text else [])
     from openai import OpenAI
     key = os.environ.get("OPENROUTER_API_KEY")
     model = os.environ.get("VISION_MODEL", "nvidia/nemotron-3.5-super-vl:free")

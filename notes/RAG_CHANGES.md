@@ -12,10 +12,17 @@ the only changes made outside `app/rag`, each the minimum needed to integrate.
 | `app/core/pipeline.py` (memory) | Passes the conversation's last claim to `evidence()` for follow-ups. | Follow-up entity carry-over. |
 | `.gitignore` | `index/` (built at image build / first start), `fde/`, `.cache/`. | Built artefacts are not committed; `derived/` is. |
 
-## Needed from the app layer (not built here; ask before building)
+## App-layer logic (built on request, 2026-12-19 ~04:00)
 
-These scenarios need retrieval **plus** application logic. Retrieval now returns the right evidence; the logic below
-belongs to the router / tools / pipeline owners.
+Built after approval, each reading its numbers from the in-force documents (`app/core/tools/rules.py`):
+relief-circular intimation check (D8), circular/memo-varied approval limits in `get_approver` (E1b), written
+authorisation path in `tools/claims.py` (E3: status/amount only, no contacts), complaint deadline from the call
+transcript + grievance clause R2 (E5), labour rate by garage city tier with formulas evaluated at ingest (E11),
+field note read with Claude vision (E2). Router: `intimation_check`, `grievance_deadline`, `labour_rate` routes;
+questions about a record on the claim file and rule questions about a claim go to `doc_question`.
+`app/core/llm_claude.py`: Claude provider (official Anthropic SDK) in the LLM chain after the free models.
+
+Original notes, kept for the record:
 
 1. **Relief circulars and intimation (D8):** compare `intimation_date - loss_date` with the in-force intimation limit
    for the claim: wording F1 by policy version, overridden by a relief circular whose city, cause and loss-date window
