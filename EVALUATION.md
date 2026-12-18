@@ -6,11 +6,29 @@
 
 ## Retrieval
 
-[How you measured retrieval, separately from the final answers. At least:
-- a retrieval test set: questions from `eval/`, each with the file and clause that decide it
-- the share of those questions whose deciding clause is in your top 5 results (recall at 5), and in your top 1
-- the same numbers broken down by kind of source: text PDF, scan, image, audio, spreadsheet, Word
-- one retrieval change you measured, such as adding embeddings, a reranker, metadata filters or cross-reference following, with the numbers before and after]
+The retrieval gold set is `eval/retrieval_gold.jsonl`. It contains all 45 official
+scenarios, their deciding file/locator, and their source type. Pure database-only
+rows remain in the manifest for the SQL/router evaluator; the current document
+retriever evaluator reports the document-bearing rows separately.
+
+Run the lexical baseline with:
+
+```bash
+PYTHONPATH=. python tools/evaluate_retrieval.py
+```
+
+Initial lexical baseline on the current branch:
+
+```text
+document-bearing scenarios: 37
+Recall@1: 4/37 = 0.108
+Recall@5: 13/37 = 0.351
+```
+
+These are the baseline numbers before adding OCR, embeddings, reranking and
+cross-reference following. The evaluator also reports Recall@5 grouped by
+`source_type` and prints the missed scenario IDs so retrieval failures can be
+traced to the missing modality or routing rule.
 
 ## Your own tests
 
