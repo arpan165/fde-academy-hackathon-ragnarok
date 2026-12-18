@@ -1,0 +1,96 @@
+{
+  "_note": "Hand-filled from the wordings for v0. Every value carries the file and clause it comes from. Cross-checked against 06_Rate_Tables.xlsx (agrees for v3 and v4).",
+  "wordings": {
+    "v3": {
+      "file": "02_Policy_Wording_Private_Car_v3.pdf",
+      "applies": {"from": "2025-04-01", "to": "2026-09-30", "source": "02_Policy_Wording_Private_Car_v3.pdf, clause A1"},
+      "depreciation_flat": {
+        "rubber": 50, "nylon": 50, "plastic": 50,
+        "tyre": 50, "tube": 50, "battery": 50,
+        "fibreglass": 30, "glass": 0,
+        "source": "02_Policy_Wording_Private_Car_v3.pdf, Schedule A"
+      },
+      "metal_by_age_months": {
+        "bands": [[6, 0], [12, 5], [24, 10], [36, 15], [48, 25], [60, 35], [120, 40], [null, 50]],
+        "source": "02_Policy_Wording_Private_Car_v3.pdf, Schedule A"
+      },
+      "compulsory_deductible": {
+        "bands": [[1500, 1000], [null, 2000]],
+        "source": "02_Policy_Wording_Private_Car_v3.pdf, Schedule B"
+      },
+      "consumables_cap": {"value": null, "source": "02_Policy_Wording_Private_Car_v3.pdf, clause C4A"},
+      "total_loss_threshold_pct": {"value": 75, "source": "02_Policy_Wording_Private_Car_v3.pdf, clause C7"},
+      "calculation_order": {"source": "02_Policy_Wording_Private_Car_v3.pdf, clause C8"},
+      "intimation_limit": {"value": "7 days", "source": "02_Policy_Wording_Private_Car_v3.pdf, clause F1"}
+    },
+    "v4": {
+      "file": "01_Policy_Wording_Private_Car_v4.pdf",
+      "applies": {"from": "2026-10-01", "to": "2026-12-14", "source": "01_Policy_Wording_Private_Car_v4.pdf, clause A1"},
+      "depreciation_flat": {
+        "rubber": 40, "nylon": 40, "plastic": 40,
+        "tyre": 50, "tube": 50, "battery": 50,
+        "fibreglass": 30, "glass": 0,
+        "source": "01_Policy_Wording_Private_Car_v4.pdf, Schedule A"
+      },
+      "metal_by_age_months": {
+        "bands": [[6, 0], [12, 5], [24, 10], [36, 15], [48, 25], [60, 35], [120, 40], [null, 50]],
+        "source": "01_Policy_Wording_Private_Car_v4.pdf, Schedule A"
+      },
+      "compulsory_deductible": {
+        "bands": [[1500, 1500], [null, 2500]],
+        "source": "01_Policy_Wording_Private_Car_v4.pdf, Schedule B"
+      },
+      "consumables_cap": {"value": null, "source": "01_Policy_Wording_Private_Car_v4.pdf, clause C4A"},
+      "total_loss_threshold_pct": {"value": 75, "source": "01_Policy_Wording_Private_Car_v4.pdf, clause C7"},
+      "calculation_order": {"source": "01_Policy_Wording_Private_Car_v4.pdf, clause C8"},
+      "intimation_limit": {"value": "48 hours", "source": "01_Policy_Wording_Private_Car_v4.pdf, clause F1"}
+    },
+    "v5": {
+      "file": "15_Policy_Wording_Private_Car_v5.pdf",
+      "applies": {"from": "2026-12-15", "to": null, "source": "15_Policy_Wording_Private_Car_v5.pdf, clause A1"},
+      "depreciation_flat": {
+        "rubber": 40, "nylon": 40, "plastic": 40,
+        "tyre": 50, "tube": 50, "battery": 50,
+        "fibreglass": 30, "glass": 0,
+        "source": "15_Policy_Wording_Private_Car_v5.pdf, Schedule A"
+      },
+      "metal_by_age_months": {
+        "bands": [[6, 0], [12, 5], [24, 10], [36, 15], [48, 25], [60, 35], [120, 40], [null, 50]],
+        "source": "15_Policy_Wording_Private_Car_v5.pdf, Schedule A"
+      },
+      "compulsory_deductible": {
+        "bands": [[1500, 1500], [null, 2500]],
+        "source": "15_Policy_Wording_Private_Car_v5.pdf, Schedule B"
+      },
+      "consumables_cap": {"value": 5000, "source": "15_Policy_Wording_Private_Car_v5.pdf, clause C4A"},
+      "total_loss_threshold_pct": {"value": 75, "source": "15_Policy_Wording_Private_Car_v5.pdf, clause C7"},
+      "calculation_order": {"source": "15_Policy_Wording_Private_Car_v5.pdf, clause C8"},
+      "intimation_limit": {"value": "48 hours", "source": "15_Policy_Wording_Private_Car_v5.pdf, clause F1"}
+    }
+  },
+  "addons": {
+    "ZD": {
+      "name": "Nil Depreciation",
+      "exempt_materials": ["tyre", "tube", "battery"],
+      "exempt_source": "03_Addon_Covers_Wording.pdf, clause N2",
+      "max_claims_per_policy_year": 2,
+      "count_rule": "first two own-damage claims intimated in the policy year, in order of intimation, any status except rejected",
+      "count_source": "03_Addon_Covers_Wording.pdf, clause N3",
+      "source": "03_Addon_Covers_Wording.pdf, clause N1"
+    },
+    "CON": {
+      "name": "Consumables",
+      "source": "03_Addon_Covers_Wording.pdf, clause K1",
+      "cap_rule_source": "03_Addon_Covers_Wording.pdf, clause K2"
+    },
+    "EP": {
+      "name": "Engine Protect",
+      "source": "03_Addon_Covers_Wording.pdf, clause P1"
+    }
+  },
+  "approval_limits": {
+    "claims_executive": {"value": 150000, "source": "04_Claims_Desk_SOP.docx, section 5"},
+    "claims_manager": {"value": 500000, "source": "04_Claims_Desk_SOP.docx, section 5"},
+    "head_of_claims": {"value": null, "rule": "anything above a Claims Manager's limit and every constructive total loss", "source": "04_Claims_Desk_SOP.docx, section 5"}
+  }
+}
