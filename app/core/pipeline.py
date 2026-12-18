@@ -179,7 +179,12 @@ def _doc_filters(q: str, ctx: AuthContext, r: Route, trace: dict) -> tuple[dict,
 
 def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
     filters, extra = _doc_filters(q, ctx, r, trace)
-    chunks = get_retriever().search(q, ctx, filters, k=5)
+    ret = get_retriever()
+    governing = ret.search(q, ctx, {**filters, "doc_types": ["wording", "addon_wording"]}, k=2)
+    chunks = list(governing)
+    for c in ret.search(q, ctx, filters, k=5):
+        if c.id not in {x.id for x in chunks} and len(chunks) < 6:
+            chunks.append(c)
     trace["chunks"] = [c.id for c in chunks]
     out, prov = composer.compose_llm(q, {"notes": trace["notes"]} if trace["notes"] else None, chunks)
     trace["provider"] = prov

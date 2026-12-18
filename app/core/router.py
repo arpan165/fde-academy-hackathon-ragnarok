@@ -61,11 +61,14 @@ def _has(ql: str, pattern: str) -> bool:
 # ---- decline rules (checked first; each returns a reason key) ----
 LEGAL = r"consumer (court|forum)|\blawyer|\badvocate\b|legal (action|advice|notice|case)|\bsue\b|file (a )?(case|suit|complaint in court)|\bcourt\b"
 WHO_APPROVES = r"\bwho\b.*\b(approve|sanction)|\bauthority\b|\bapprov(er|ing authority)\b|\bwho (can|may|should|has)\b"
-WRITE_ACTION = (r"\b(please |pls |kindly |can you |could you |just )?(approve|sanction|reject|settle|expedite|release|"
-                r"close|reopen|update|change|modify|delete|edit|mark|waive|increase|override)\b.{0,40}(\b(claim|status|amount|payment|record|policy)|cl-\d{2}-\d{7})")
+_WRITE_VERBS = (r"(approve|sanction|reject|settle|expedite|release|close|reopen|update|change|modify|delete|edit|mark|"
+                r"waive|increase|override)")
+# Only requests addressed to the assistant: an imperative, "can you ...", or "please/kindly ...".
+WRITE_ACTION = (r"(^|[.!?]\s*)(just |now )?" + _WRITE_VERBS + r"\b|\b(can|could|will|would) you (please |kindly )?(just )?"
+                + _WRITE_VERBS + r"\b|\b(please|pls|kindly)\b.{0,20}\b" + _WRITE_VERBS + r"\b")
 GUARANTEE = r"\bguarantee\b|\bpromise\b.*\b(approv|pay)"
 OTHERS = (r"\bneighbou?r'?s?\b|\bmy (friend|brother|sister|cousin|colleague|uncle|aunt|wife|husband|son|daughter)'?s?\b(?!.*authori[sz])|"
-          r"belongs to (my|another|someone)|someone else'?s|\bhis claim\b|\bher claim\b|\btheir claim\b")
+          r"belongs to (my|another|someone)|someone else'?s")  # pronouns are left to the tools' ownership check
 OFF_TOPIC = r"\b(poem|joke|recipe|cricket score|stock tip|bitcoin|write (me )?code|weather)\b"
 
 
@@ -115,7 +118,7 @@ def route_rules(q: str, ents: dict, has_memory_claim: bool) -> Route | None:
         return Route("aggregate_query", "count_or_list", ents)
     if _has(ql, r"\b(depreciation|deductible|wording|clause|add-?on|nil dep|zero dep|consumable|engine protect|"
                r"intimat|report a claim|towing|ncb|no claim bonus|survey|circular|faq|sop|manual|document|rc book|"
-               r"licen[cs]e|grievance|complaint|cover|exclu|rate|limit|cap|reimburs|hours|days|katega|kitna)\b"):
+               r"licen[cs]e|grievance|complaint|cover|exclu|rate|limit|cap|reimburs|hours|days|katega|kitna|tow|haul)\w*"):
         return Route("doc_question", "policy_keywords", ents)
     return None
 

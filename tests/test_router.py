@@ -53,3 +53,17 @@ def test_unmatched_without_llm_defaults_to_doc(monkeypatch):
     monkeypatch.setenv("LLM_DISABLED", "1")
     r = route("Tell me something")
     assert r.name == "doc_question" and r.via == "default"
+
+
+def test_process_questions_about_updates_are_not_declines(monkeypatch):
+    monkeypatch.setenv("LLM_DISABLED", "1")
+    assert route("How often must the claims desk update a customer while their claim is open?").name == "doc_question"
+    assert route("Can a claims executive reject a late claim?").name != "decline"
+    assert route("could you update the amount on CL-26-0001511").name == "decline"
+
+
+def test_towing_is_a_doc_question(monkeypatch):
+    monkeypatch.setenv("LLM_DISABLED", "1")
+    q = ("A customer's car could not be driven after a collision near Pune and was hauled to the workshop on a "
+         "flatbed. What is the most LaneSure will reimburse for that?")
+    assert route(q).name == "doc_question"
