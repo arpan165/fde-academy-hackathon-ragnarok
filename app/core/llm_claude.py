@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 
 import anthropic
+from langsmith import traceable
 
 import app.core.config  # noqa: F401  loads app/.env
 
@@ -32,6 +33,7 @@ def _get_client() -> anthropic.Anthropic:
     return _client
 
 
+@traceable(name="lanesure.anthropic.complete", run_type="llm")
 def complete(system: str, user: str, max_tokens: int = 600, json_mode: bool = False, model_id: str | None = None) -> str:
     """Return the text of Claude's reply. Raises anthropic errors; returns '' on refusal or no text."""
     if json_mode:

@@ -18,6 +18,7 @@ from app.core.tools.base import AccessDenied, NotFound, ToolResult
 from app.core.tools.claims import OPEN_STATUSES, get_claim, known_cities, search_claims
 from app.core.tools.garages import get_garage_status
 from app.core.tools.payable import get_hypothetical_consumables, get_payable
+from langsmith import traceable
 
 log = logging.getLogger("lanesure")
 
@@ -236,6 +237,7 @@ def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
 SIU = re.compile(r"\b(siu|special investigation|fraud|investigation unit)\b", re.I)
 
 
+@traceable(name="lanesure.answer", run_type="chain")
 def answer(question: str, user_id: str, role: str, conversation_id: str | None) -> dict:
     t0 = time.time()
     trace = {"route": None, "reason": None, "tools": [], "chunks": [], "provider": None, "notes": []}
