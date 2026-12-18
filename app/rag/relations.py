@@ -212,7 +212,7 @@ def resolve(hits: list[Chunk], ctx: Context, g: Graph, max_added: int = 6) -> tu
             if r.relation == "amends":
                 sok, swhy = in_force(src, ctx, g)
                 if sok and (rd is None or rd <= ctx.as_of):
-                    push(src, f"{h.citation} is amended by {src.citation} (in force from {rd:%d %B %Y})" if rd else None, after=h); added += 1
+                    push(src, f"IN FORCE: {src.citation} (from {rd:%d %B %Y}) amends {h.citation}" if rd else None, after=h); added += 1
                 else:
                     trace.append(f"not applied: {swhy or src.citation + ' not yet in force'}")
             elif r.relation == "replaces":
@@ -222,8 +222,8 @@ def resolve(hits: list[Chunk], ctx: Context, g: Graph, max_added: int = 6) -> tu
                 if rd and rd > ctx.as_of:
                     trace.append(f"{src.citation} replaces {h.citation} only from {rd:%d %B %Y}")
                     continue
-                push(src, f"{h.citation} is replaced{' for ' + r.scope + ' claims' if r.scope else ''} by {src.citation}"
-                          + (f" from {rd:%d %B %Y}" if rd else ""), after=h); added += 1
+                push(src, f"IN FORCE: {src.citation}" + (f" (from {rd:%d %B %Y})" if rd else "") + f" replaces {h.citation}"
+                          + (f" for {r.scope} claims" if r.scope else ""), after=h); added += 1
             elif r.relation == "withdraws" and (rd is None or rd <= ctx.as_of):
                 push(src, f"{h.citation} withdrawn by {src.citation}"); added += 1
         for rel, dst in [(r.relation, r.dst) for r in g.relations if r.src == h.chunk_id]:
