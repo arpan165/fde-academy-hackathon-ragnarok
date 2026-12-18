@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<script src="https://cdn.jsdelivr.net/npm/streamlit-component-lib@2.0.0/dist/index.js"></script>
+<style>body{margin:0;font-family:sans-serif}button{border:1px solid #bbb;border-radius:6px;padding:8px 12px;cursor:pointer}button.recording{background:#ffe4e4;border-color:#d33}#status{margin-left:8px;color:#666;font-size:.9rem}</style>
+</head><body>
+<button id="record">🎙 Start voice input</button><span id="status">Ready</span>
+<script>
+const record=document.getElementById("record"), status=document.getElementById("status");
+const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+let recognition, transcript="";
+function send(text,state){Streamlit.setComponentValue({text:text||"",status:state});}
+if(!SpeechRecognition){record.disabled=true;status.textContent="Speech recognition unavailable; type instead.";send("","unsupported");}
+else{
+ recognition=new SpeechRecognition(); recognition.continuous=false; recognition.interimResults=true; recognition.lang="en-IN";
+ recognition.onstart=()=>{record.classList.add("recording");record.textContent="⏹ Stop listening";status.textContent="Listening...";send(transcript,"listening");};
+ recognition.onresult=(event)=>{let finalText="",interimText="";for(let i=event.resultIndex;i<event.results.length;i++){let t=event.results[i][0].transcript;if(event.results[i].isFinal)finalText+=t;else interimText+=t;}transcript=(transcript+" "+finalText).trim();send((transcript+" "+interimText).trim(),"listening");};
+ recognition.onerror=(event)=>{record.classList.remove("recording");record.textContent="🎙 Start voice input";status.textContent="Voice error: "+event.error;send(transcript,"error");};
+ recognition.onend=()=>{record.classList.remove("recording");record.textContent="🎙 Start voice input";status.textContent=transcript?"Transcript ready":"Ready";send(transcript,"complete");};
+ record.onclick=()=>{if(record.classList.contains("recording"))recognition.stop();else{transcript="";recognition.lang=document.body.dataset.language||"en-IN";recognition.start();}};
+}
+Streamlit.events.addEventListener(Streamlit.RENDER_EVENT,(event)=>{document.body.dataset.language=(event.detail.args||{}).language||"en-IN";Streamlit.setFrameHeight(48);});
+Streamlit.setComponentReady();Streamlit.setFrameHeight(48);
+</script></body></html>
