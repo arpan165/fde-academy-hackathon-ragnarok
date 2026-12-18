@@ -17,12 +17,13 @@ import app.core.config  # noqa: F401  loads app/.env
 log = logging.getLogger("lanesure.llm")
 
 DEFAULT_CHAIN = ",".join([
-    "https://api.groq.com/openai/v1|llama-3.3-70b-versatile|GROQ_API_KEY",
+    # Claude first: on the scenario set the free models let the manual override the wording (F2) and Groq's free
+    # tier rate-limits mid-run. Groq and OpenRouter stay as free fallbacks; LLM_CHAIN overrides the order.
+    "anthropic|" + os.environ.get("CLAUDE_MODEL", "claude-opus-5-5") + "|ANTHROPIC_API_KEY",
+    "https://api.groq.com/openai/v1|" + os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b") + "|GROQ_API_KEY",
     "https://openrouter.ai/api/v1|nvidia/nemotron-3.5-lightning:free|OPENROUTER_API_KEY",
     "https://openrouter.ai/api/v1|google/gemma-4-31b-it:free|OPENROUTER_API_KEY",
     "https://openrouter.ai/api/v1|nvidia/nemotron-3.5-super-vl:free|OPENROUTER_API_KEY",
-    # Claude via the official Anthropic SDK (app/core/llm_claude.py); used when the free models above fail.
-    "anthropic|" + os.environ.get("CLAUDE_MODEL", "claude-opus-5-5") + "|ANTHROPIC_API_KEY",
 ])
 TIMEOUT_S = float(os.environ.get("LLM_TIMEOUT_S", 8))
 COOLDOWN_S = 60

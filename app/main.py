@@ -7,11 +7,14 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
+from app.core.auth import AuthContext
 from app.core.pipeline import answer
 from app.core.retrieval import get_retriever
 from app.core.schemas import AskRequest, AskResponse
+from app.security.identity import IdentityError, identity_error_handler, require_identity
+from app.security.ratelimit import RateLimitMiddleware
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -23,7 +26,9 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="LaneSure claims assistant", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="LaneSure claims assistant", version="0.2.0", lifespan=lifespan)
+app.add_exception_handler(IdentityError, identity_error_handler)
+app.add_middleware(RateLimitMiddleware)  # /ask and /chat/ask only; health endpoints are never limited
 
 
 @app.get("/health")
@@ -32,9 +37,16 @@ def healthz():
     return {"ok": True}
 
 
+@app.get("/readyz")
+def readyz():
+    from app.rag.retrieval import get_hybrid
+    r = get_hybrid()
+    return {"ok": bool(r.chunks), "chunks": len(r.chunks), "dense": bool(r.dense and r.dense.ok)}
+
+
 @app.post("/ask", response_model=AskResponse)
-def ask(req: AskRequest) -> AskResponse:
-    return AskResponse(**answer(req.question, req.user.id, req.user.role, req.conversation_id))
+def ask(req: AskRequest, ctx: AuthContext = Depends(require_identity)) -> AskResponse:
+    return AskResponse(**answer(req.question, ctx, req.conversation_id))
 
 
 if __name__ == "__main__":

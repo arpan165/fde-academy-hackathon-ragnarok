@@ -161,7 +161,7 @@ def extraction_report() -> dict:
 def privacy_report(rows: list[dict]) -> dict:
     """Run every question as customer, executive and manager; scan returned chunk text."""
     leaks = []
-    users = [("CU-10421", "customer"), ("ST-003", "claims_executive"), ("ST-030", "claims_manager")]
+    users = [("CU-10421", "customer"), ("ST-003", "claims_executive"), ("ST-031", "claims_manager")]
     for uid, role in users:
         for row in rows:
             ctx = build_context(uid, role)

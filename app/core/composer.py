@@ -57,6 +57,7 @@ def compose_llm(question: str, tool: dict | None, chunks: list[Chunk], role: str
     text, provider = llm.complete(SYSTEM, user, max_tokens=500)
     if not text:
         return None, None
+    text = re.sub(r"【(\d{1,2})[^】]*】", r"[\1]", text)  # some models cite as 【2】 or 【2†source】
     cited = []
     for n in CITE.findall(text):
         i = int(n) - 1

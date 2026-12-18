@@ -47,6 +47,9 @@ DECLINES = {
 }
 
 
+NO_SOURCES = {"access_denied", "others_data", "authorisation_scope"}  # no hint that another person's claim exists
+
+
 def decline(reason: str) -> dict:
     answer, sources = DECLINES.get(reason, DECLINES["off_topic"])
-    return {"answer": answer, "value": None, "sources": list(sources), "refused": True}
+    return {"answer": answer, "value": None, "sources": [] if reason in NO_SOURCES else list(sources), "refused": True}

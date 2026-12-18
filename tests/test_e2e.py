@@ -20,7 +20,7 @@ def ask(q, uid="ST-003", role="claims_executive", cid=None):
 
 def test_b1_b2_counts():
     assert ask("How many claims are currently waiting for a Claims Manager?")["value"] == 70
-    assert ask("How many claims from Pune have been settled so far?", "ST-030", "claims_manager")["value"] == 78
+    assert ask("How many claims from Pune have been settled so far?", "ST-031", "claims_manager")["value"] == 78
 
 
 def test_b4_payable():

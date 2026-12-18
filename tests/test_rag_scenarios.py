@@ -15,7 +15,7 @@ from app.rag.models import RetrievalQuery  # noqa: E402
 from app.rag.retrieval import get_hybrid  # noqa: E402
 
 EXEC = ("ST-003", "claims_executive")
-MGR = ("ST-030", "claims_manager")
+MGR = ("ST-031", "claims_manager")
 
 
 def ev(q, user=EXEC, k=6, **kw):

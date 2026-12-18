@@ -5,7 +5,7 @@ import re
 import time
 
 from app.core import composer, guard, memory
-from app.core.auth import AuthContext, UnknownRole, build_context
+from app.core.auth import AuthContext
 from app.core.calculator import resolve_policy_version
 from app.core.config import TODAY
 from app.core.declines import decline
@@ -236,13 +236,19 @@ def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
 SIU = re.compile(r"\b(siu|special investigation|fraud|investigation unit)\b", re.I)
 
 
-def answer(question: str, user_id: str, role: str, conversation_id: str | None) -> dict:
+SAFE_UNKNOWN = "I can only help with policies and claims linked to your account."
+
+
+def answer(question: str, ctx: AuthContext, conversation_id: str | None) -> dict:
+    """ctx comes from app/security/identity.py, built once from the request payload; nothing here re-reads the role."""
     t0 = time.time()
     trace = {"route": None, "reason": None, "tools": [], "chunks": [], "provider": None, "notes": []}
-    ctx = None
     own_contacts = frozenset()
+    role = ctx.role
+    if not ctx.verified:  # unknown customer or staff id: refuse without saying whether the id exists
+        log.info(json.dumps({"route": "unverified_identity", "role": role, "refused": True, "latency_ms": 0}))
+        return guard.finalize({"answer": SAFE_UNKNOWN, "value": None, "sources": [], "refused": True}, ctx)
     try:
-        ctx = build_context(user_id, role)  # role check happens before any data is read
         mem = memory.get(conversation_id, ctx.user_id)
         r = route(question, memory_claim=mem.claim if mem else None)
         trace.update(route=r.name, reason=r.reason, via=r.via)
@@ -345,9 +351,6 @@ def answer(question: str, user_id: str, role: str, conversation_id: str | None) 
         if not resp.get("refused"):
             memory.remember(conversation_id, ctx.user_id, claim=claim_no,
                             policy=(r.entities["policy_ids"] or [None])[0])
-    except UnknownRole:
-        trace["route"] = "unknown_role"
-        resp = decline("unknown_role")
     except AccessDenied as e:
         trace["notes"].append(f"access denied: {e.rule}")
         resp = decline("access_denied")
