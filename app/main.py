@@ -3,20 +3,27 @@
 Run from the repository root:
     python -m app.main            (or: uvicorn app.main:app --port 8000)
 """
-import json
 import logging
 import os
-import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.core.auth import UnknownRole, build_context
+from app.core.pipeline import answer
+from app.core.retrieval import get_retriever
 from app.core.schemas import AskRequest, AskResponse
 
-log = logging.getLogger("lanesure")
 logging.basicConfig(level=logging.INFO, format="%(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
-app = FastAPI(title="LaneSure claims assistant", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app):
+    get_retriever()  # build or load the chunk index at startup, not on the first question
+    yield
+
+
+app = FastAPI(title="LaneSure claims assistant", version="0.1.0", lifespan=lifespan)
 
 
 @app.get("/healthz")
@@ -26,27 +33,7 @@ def healthz():
 
 @app.post("/ask", response_model=AskResponse)
 def ask(req: AskRequest) -> AskResponse:
-    t0 = time.time()
-    try:
-        ctx = build_context(req.user.id, req.user.role)
-    except UnknownRole:
-        resp = AskResponse(
-            answer="I can't help with this request: the role is not recognised. "
-            "Supported roles are customer, claims_executive and claims_manager.",
-            value=None,
-            sources=["hackathon/API.md, Who may see what"],
-            refused=True,
-        )
-        _log(route="unknown_role", refused=True, t0=t0)
-        return resp
-    resp = AskResponse(answer="Not implemented yet.", value=None, sources=[], refused=False)
-    _log(route="stub", refused=False, t0=t0, role=ctx.role)
-    return resp
-
-
-def _log(t0: float, **fields):
-    fields["latency_ms"] = round((time.time() - t0) * 1000)
-    log.info(json.dumps(fields, ensure_ascii=False))
+    return AskResponse(**answer(req.question, req.user.id, req.user.role, req.conversation_id))
 
 
 if __name__ == "__main__":
