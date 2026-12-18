@@ -121,7 +121,7 @@ def build_graph(chunks: list[Chunk]) -> Graph:
         for x in re.finditer(r"\bSOP section (\d+)", text):
             g.relations.append(Relation(c.chunk_id, "cross_references", f"{SOP}#section {x.group(1)}"))
         if m.source_file == MANUAL:
-            for x in re.finditer(r"(?<![\d.])(?:section |under |in |see |meets? )(\d{1,2}\.\d{1,2})\b", text):
+            for x in re.finditer(r"(?<![\d.])(?:sections? |under |in |see |meets? |and )(\d{1,2}\.\d{1,2})\b", text, re.I):
                 if f"section {x.group(1)}" != m.clause:
                     g.relations.append(Relation(c.chunk_id, "cross_references", f"{MANUAL}#section {x.group(1)}"))
         if m.document_role in ("manual", "circular", "sop", "regional_memo") and not re.match(r"section 1\.\d+$", m.clause or ""):
@@ -240,6 +240,14 @@ def resolve(hits: list[Chunk], ctx: Context, g: Graph, max_added: int = 6) -> tu
                         deferred.append((t, f"{h.citation} refers to {t.citation}")); added += 1
                     else:
                         trace.append(f"not applied: {twhy}")
+    # a hit on a definition (manual 1.x) brings the rules that rely on it, e.g. 1.16 night-time loss -> 4.7
+    for h in hits[:6]:
+        if h.metadata.evidence_type == "definition":
+            users = [g.by_id[r.src] for r in g.relations
+                     if r.relation in ("cross_references", "uses_definition") and r.dst == f"{h.metadata.source_file}#{h.metadata.clause}"
+                     and r.src in g.by_id]
+            for u in [u for u in users if u.metadata.evidence_type == "rule" and in_force(u, ctx, g)[0]][:2]:
+                deferred.insert(0, (u, f"{h.citation} is applied by {u.citation}"))
     for t, why in deferred:
         push(t, why)
     # drop anything that a later step showed to be withdrawn

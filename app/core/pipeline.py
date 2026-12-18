@@ -248,17 +248,37 @@ def answer(question: str, user_id: str, role: str, conversation_id: str | None) 
         trace.update(route=r.name, reason=r.reason, via=r.via)
         claim_no = _claim_for(r, mem)
         trace["memory_claim"] = mem.claim if mem else None
+        from app.core.tools.claims import authorisation_for
+        named_claim = (r.entities["claim_ids"] or [None])[0]
+        via_letter = (ctx.is_customer and named_claim and not ctx.owns_claim(named_claim)
+                      and authorisation_for(ctx, named_claim))
         if SIU.search(question) and not ctx.is_manager:
             resp = decline("siu_restricted")
+        elif ctx.is_customer and named_claim and not ctx.owns_claim(named_claim) and not via_letter \
+                and r.name not in ("decline",):
+            resp = decline("access_denied")  # checked before any route reads data about someone else's claim
+        elif via_letter and (r.name not in ("claim_lookup", "payable") or re.search(
+                r"\b(phone|mobile|email|contact|address|aadhaar|pan|bank|document|letter|survey|remark)\w*", question, re.I)):
+            resp = decline("authorisation_scope")  # a written authorisation covers status and amount only
         elif r.name == "decline":
             resp = decline(r.reason.split(":", 1)[1] if ":" in r.reason else "off_topic")
         elif r.name == "clarify" or (r.name in ("claim_lookup", "payable", "approver", "intimation_check", "grievance_deadline") and not claim_no
-                                       and r.reason != "hypothetical_consumables"):
+                                       and r.reason not in ("hypothetical_consumables", "hypothetical_approver")):
             resp = handle_clarify(question, ctx, trace)
         elif r.name == "claim_lookup":
             resp = handle_claim_lookup(question, ctx, claim_no, trace)
         elif r.name == "payable":
             resp = handle_payable(question, ctx, r, claim_no, trace)
+        elif r.name == "approver" and r.reason == "hypothetical_approver":
+            from app.core.tools.rules import hypothetical_approver
+            t = hypothetical_approver(question, r.entities["amounts"][0], (r.entities["dates"] or [None])[0])
+            trace["tools"].append("hypothetical_approver")
+            d = t.data
+            where = f"{d['cause'] + ' ' if d['cause'] else ''}claims in {d['region'] or 'that region'}"
+            resp = _resp(f"A {d['role']} can approve a payable amount of {inr(d['amount'])}: for {where} the Claims "
+                         f"Executive limit is {inr(d['exec_limit'])} and the Claims Manager limit {inr(d['mgr_limit'])}"
+                         + (" (varied by the circular or memo in force for that region)." if d["override"] else " (SOP section 5)."),
+                         d["role"], t.sources)
         elif r.name == "approver":
             t: ToolResult = get_approver(ctx, claim_no)
             trace["tools"].append("get_approver")
@@ -311,6 +331,13 @@ def answer(question: str, user_id: str, role: str, conversation_id: str | None) 
             resp = handle_aggregate(question, ctx, r, trace)
         else:
             resp = handle_doc(question, ctx, r, trace)
+        if (not resp.get("refused") and claim_no and r.name in ("intimation_check", "payable", "claim_lookup")
+                and re.search(r"\band (who|which role)\b.{0,40}\b(approve|authorit)", question, re.I)):
+            t2 = get_approver(ctx, claim_no)  # second intent in one question: answer both
+            trace["tools"].append("get_approver")
+            resp["answer"] += (f" A {t2.data['approver']} has the authority to approve the payable amount, because "
+                               f"{t2.data['reason']}.")
+            resp["sources"] = list(dict.fromkeys(resp["sources"] + t2.sources))
         if ctx.is_customer:
             from app.core import db
             me = db.one("SELECT phone, email FROM customers WHERE customer_id = ?", (ctx.user_id,))

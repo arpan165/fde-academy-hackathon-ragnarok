@@ -42,6 +42,17 @@ the LLM (max 2.2 s), ~1 ms without.
 
 Previous run the same night: 63 of 110. The four fixes are in commit e157f95 (see "One improvement you measured").
 
+
+### Beyond Level 4: challenge set (22 scenarios, `eval/challenge_l5_*.jsonl`)
+
+| Run | Scenarios handled |
+|---|---|
+| First run, blind, live Cloud Run (commit d263830) | **16 of 22** |
+| After five general fixes (LEARNING.md), local | 22 of 22; official set still 110 / 110 |
+
+The blind number is the one that predicts unseen questions; the fixes are general (multi-intent claim answers,
+hypothetical approver, document yes/no routing, authorisation scope, definition → rule links), not per question.
+
 ### Still failing, and why
 
 | Scenario | Why it fails in v0 | Planned fix |
