@@ -1,0 +1,10 @@
+{
+ "source_file": "helpline_recording_0412.wav",
+ "source_path": "data/documents/19_Helpline_Recordings/helpline_recording_0412.wav",
+ "sha256": "0d3e18f878a8b07409267ace5a3e559604c9e5fa37b2449ae7cae2b7d60ad8ea",
+ "method": "none",
+ "status": "unavailable",
+ "reason": "audio transcription (faster-whisper) not installed on the extraction machine",
+ "units": [],
+ "created": "2026-12-19T02:56:50"
+}

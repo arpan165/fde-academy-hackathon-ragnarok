@@ -10,7 +10,8 @@ from app.core.calculator import resolve_policy_version
 from app.core.config import TODAY
 from app.core.declines import decline
 from app.core.fmt import inr
-from app.core.retrieval import get_retriever
+from app.core.retrieval import Chunk as AppChunk
+from app.core.retrieval import evidence
 from app.core.router import Route, route
 from app.core.tools.approver import get_approver
 from app.core.tools.base import AccessDenied, NotFound, ToolResult
@@ -177,15 +178,38 @@ def _doc_filters(q: str, ctx: AuthContext, r: Route, trace: dict) -> tuple[dict,
     return {"version": version}, extra_sources
 
 
+UNREADABLE_HINT = re.compile(r"\b(fax|recording|recorded|call|letter|scan|note|chat|screenshot|audit|siu)\b", re.I)
+
+
+def _relevant_date(q: str, r: Route):
+    """Date the rule must be in force on: a stated policy start or date in the question, else today."""
+    ql = q.lower()
+    if r.entities["dates"] and re.search(r"\b(start|starts|started|starting|on or after|from|on)\b", ql):
+        return r.entities["dates"][0]
+    return None
+
+
 def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
     filters, extra = _doc_filters(q, ctx, r, trace)
-    ret = get_retriever()
-    governing = ret.search(q, ctx, {**filters, "doc_types": ["wording", "addon_wording"]}, k=2)
-    chunks = list(governing)
-    for c in ret.search(q, ctx, filters, k=5):
-        if c.id not in {x.id for x in chunks} and len(chunks) < 6:
+    ev = evidence(q, ctx, filters, k=6, as_of=_relevant_date(q, r))
+    # Wording/add-on clauses lead the material (manual 2.1: the wording prevails).
+    gov = evidence(q, ctx, {**filters, "doc_types": ["wording", "addon_wording"]}, k=2)
+    chunks = [AppChunk.from_rag(x.chunk) for x in gov.chunks[:2]]
+    for x in ev.chunks:
+        c = AppChunk.from_rag(x.chunk)
+        if c.citation not in {y.citation for y in chunks} and len(chunks) < 8:
             chunks.append(c)
     trace["chunks"] = [c.id for c in chunks]
+    trace["notes"] += ev.resolver_trace[:6]
+    # The question is about a specific record we cannot read: say so, never guess (manual 2.8).
+    asked = [u for u in ev.unavailable_sources
+             if (u.get("claim_no") and u["claim_no"] in q) or UNREADABLE_HINT.search(q) and
+             any(w in u["source"].lower() for w in re.findall(r"[a-z]+", q.lower()) if len(w) > 3)]
+    if asked:
+        u = asked[0]
+        return _resp(f"The {u['source']} on file cannot be read ({u['reason']}), so what it says is not available in "
+                     f"LaneSure's records. Please ask for a fresh copy rather than relying on a guess.",
+                     "not_found", [u["source"], "16_Motor_Claims_Manual_2026.pdf, section 2.8"])
     out, prov = composer.compose_llm(q, {"notes": trace["notes"]} if trace["notes"] else None, chunks)
     trace["provider"] = prov
     if out is None:

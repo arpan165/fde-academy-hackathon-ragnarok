@@ -1,116 +1,406 @@
+"""Hybrid retrieval: hard metadata filters -> BM25 + Qdrant dense (fastembed) -> RRF -> boosts -> optional
+cross-encoder rerank -> supersession resolver -> EvidenceSet.
+
+Qdrant runs embedded (qdrant-client local mode, files under index/qdrant): no server to operate. If qdrant-client,
+fastembed or the model is unavailable, retrieval silently falls back to BM25 only.
+"""
 from __future__ import annotations
 
+import datetime as dt
+import hashlib
+import json
+import logging
+import os
 import re
-from dataclasses import dataclass
-from datetime import date
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
 from typing import Callable, Iterable
 
-try:
-    from rank_bm25 import BM25Okapi
-except ImportError:  # pragma: no cover - dependency is supplied in app/requirements.txt
-    class BM25Okapi:  # small deterministic fallback for ingestion smoke tests
-        def __init__(self, corpus):
-            self.corpus = corpus
+from rank_bm25 import BM25Okapi
 
-        def get_scores(self, query_tokens):
-            query = set(query_tokens)
-            return [float(len(query.intersection(set(tokens)))) for tokens in self.corpus]
+from .ingest import ROOT, IngestionConfig, ingest_data_room, ingest_file
+from .models import NOT_CURRENT, Chunk, EvidenceSet, RetrievalQuery, RetrievalResult
+from .relations import Context, Graph, build_graph, in_force, resolve
 
-from .models import Chunk, RetrievalQuery, RetrievalResult
+log = logging.getLogger("lanesure.rag")
+INDEX_DIR = Path(os.environ.get("RAG_INDEX_DIR", ROOT / "index"))
+EMBED_MODEL = os.environ.get("RAG_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+RERANK_MODEL = os.environ.get("RAG_RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2")
+MODEL_CACHE = os.environ.get("FASTEMBED_CACHE_PATH", str(ROOT / "index" / "models"))
+RRF_K = 60
+COLLECTION = "lanesure_chunks"
 
-
-_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
-_BAD_STATUSES = {"draft", "proposed", "withdrawn", "superseded", "foreign", "stale", "under_review"}
-
-
-def _tokens(text: str) -> list[str]:
-    return _TOKEN_RE.findall(text.lower())
-
-
-def _date_in_range(value: str | None, query_date: date) -> bool:
-    if not value:
-        return True
-
-
-def _effective_to_allows(value: str | None, query_date: date) -> bool:
-    if not value:
-        return True
-    try:
-        return query_date <= date.fromisoformat(value)
-    except ValueError:
-        return True
-    try:
-        return date.fromisoformat(value) <= query_date
-    except ValueError:
-        return True
+# ---------------------------------------------------------------- lexical
+TOKEN = re.compile(r"[a-z0-9]+(?:[-.][a-z0-9]+)*")
+STOP = set("the a an of to in on for and or is are be by with what which how does do i my me it this that at as from "
+           "under any can will must much many there their its was were has have".split())
+SUFFIXES = ("ations", "ation", "ated", "ates", "ions", "ion", "ing", "ate", "ed", "es", "s")
+# Insurance vocabulary: customer words -> wording words. Applied to queries only.
+SYNONYMS = {
+    "report": "intimate", "reporting": "intimate", "inform": "intimate", "rc": "registration certificate",
+    "ncb": "no claim bonus", "bonus": "ncb", "zero": "nil", "dep": "depreciation", "zd": "nil depreciation",
+    "od": "own damage", "idv": "insured declared value", "tow": "towing", "hauled": "towing", "flatbed": "towing",
+    "towed": "towing", "deadline": "within", "katega": "depreciation", "kitna": "rate", "tyre": "tyres tubes",
+    "cap": "limit up to", "maximum": "limit up to", "most": "limit up to", "consumable": "consumables",
+    "deductible": "compulsory deductible", "photos": "photographs", "photo": "photographs",
+    "hospitalisation": "hospital", "garage": "network", "authorised": "authorisation", "authorized": "authorisation",
+}
 
 
-class HybridRetriever:
-    """Metadata-first lexical retrieval with pluggable semantic/rerank hooks."""
+def stem(t: str) -> str:
+    for suf in SUFFIXES:
+        if t.endswith(suf) and len(t) - len(suf) >= 4:
+            return t[: -len(suf)]
+    return t
 
-    def __init__(
-        self,
-        chunks: Iterable[Chunk],
-        embedder: Callable[[str], list[float]] | None = None,
-        reranker: Callable[[str, list[Chunk]], list[float]] | None = None,
-    ) -> None:
-        self.chunks = list(chunks)
-        self.embedder = embedder
-        self.reranker = reranker
-        self.bm25 = BM25Okapi([_tokens(chunk.text) for chunk in self.chunks]) if self.chunks else None
 
-    @staticmethod
-    def _allowed(chunk: Chunk, query: RetrievalQuery) -> bool:
-        meta = chunk.metadata
-        if meta.status in _BAD_STATUSES and not query.include_drafts:
-            return False
-        if meta.access_class == "restricted" and not query.include_restricted:
-            return False
-        if query.document_roles and meta.document_role not in query.document_roles:
-            return False
-        if query.policy_version and meta.policy_version and meta.policy_version.lower() != query.policy_version.lower():
-            return False
-        if query.city and meta.city and meta.city.lower() != query.city.lower():
-            return False
-        if query.region and meta.region and meta.region.lower() != query.region.lower():
-            return False
-        if query.claim_cause and meta.claim_cause and meta.claim_cause.lower() != query.claim_cause.lower():
-            return False
-        if query.claim_no and meta.claim_no and meta.claim_no.upper() != query.claim_no.upper():
-            return False
-        if query.policy_no and meta.policy_no and meta.policy_no.upper() != query.policy_no.upper():
-            return False
-        if query.garage_id and meta.garage_id and meta.garage_id.upper() != query.garage_id.upper():
-            return False
-        if not _date_in_range(meta.effective_from, query.as_of):
-            return False
-        if not _effective_to_allows(meta.effective_to, query.as_of):
-            return False
-        return True
+def expand_query(text: str) -> str:
+    """Spell out desk shorthand for the dense model and the reranker ("RC book" -> registration certificate)."""
+    extra = [SYNONYMS[t] for t in dict.fromkeys(TOKEN.findall(text.lower())) if t in SYNONYMS]
+    return text + (" (" + "; ".join(extra) + ")" if extra else "")
 
-    def search(self, query: RetrievalQuery, top_k: int = 8) -> list[RetrievalResult]:
-        if not self.chunks or not self.bm25:
+
+def tokenize(text: str, expand: bool = False) -> list[str]:
+    out = []
+    for t in TOKEN.findall(text.lower()):
+        if t in STOP:
+            continue
+        out.append(stem(t))
+        if expand and t in SYNONYMS:
+            out += [stem(x) for x in SYNONYMS[t].split()]
+    return out
+
+
+def index_text(c: Chunk) -> str:
+    m = c.metadata
+    return " ".join(filter(None, [m.source_file.replace("_", " "), m.context, m.clause, m.sheet, c.text]))
+
+
+BOILERPLATE = re.compile(r"(?im)^(LaneSure General .?nsurance Limited.*|Claims Department.*|Corporate Office.*|Head of Claims\s*$|"
+                         r"To:.*|Date:.*|Regional Claims (Office|Head).*|Fictional document.*|Insurance is not a real company.*)$")
+
+
+def dense_text(c: Chunk) -> str:
+    """What gets embedded: meaning only. Letterheads and file names make every chunk look alike to a small model."""
+    m = c.metadata
+    body = BOILERPLATE.sub("", c.text)
+    return " ".join(filter(None, [m.context, m.clause, m.sheet, re.sub(r"\s+", " ", body).strip()]))[:2000]
+
+
+# ---------------------------------------------------------------- dense (Qdrant embedded + fastembed)
+class DenseIndex:
+    def __init__(self, path: Path):
+        self.path = path
+        self.client = None
+        self.model = None
+        self.ok = False
+
+    def _embedder(self):
+        if self.model is None:
+            from fastembed import TextEmbedding
+            self.model = TextEmbedding(EMBED_MODEL, cache_dir=MODEL_CACHE)
+        return self.model
+
+    def build(self, chunks: list[Chunk]) -> bool:
+        try:
+            from qdrant_client import QdrantClient, models as qm
+            emb = self._embedder()
+            vecs = list(emb.embed([dense_text(c) for c in chunks], batch_size=64))
+            self.path.mkdir(parents=True, exist_ok=True)
+            self.client = QdrantClient(path=str(self.path))
+            if self.client.collection_exists(COLLECTION):
+                self.client.delete_collection(COLLECTION)
+            self.client.create_collection(COLLECTION, vectors_config=qm.VectorParams(size=len(vecs[0]), distance=qm.Distance.COSINE))
+            self.client.upsert(COLLECTION, points=[
+                qm.PointStruct(id=i, vector=v.tolist(), payload=_payload(c)) for i, (c, v) in enumerate(zip(chunks, vecs))])
+            self.ok = True
+        except Exception as e:  # missing library/model: BM25 only
+            log.warning(json.dumps({"dense_index": f"disabled: {type(e).__name__}: {str(e)[:120]}"}))
+            self.ok = False
+        return self.ok
+
+    def load(self) -> bool:
+        try:
+            from qdrant_client import QdrantClient
+            self.client = QdrantClient(path=str(self.path))
+            import atexit
+            atexit.register(self.client.close)
+            self.ok = self.client.collection_exists(COLLECTION)
+            if self.ok:
+                self._embedder()
+        except Exception as e:
+            log.warning(json.dumps({"dense_index": f"not loaded: {type(e).__name__}: {str(e)[:120]}"}))
+            self.ok = False
+        return self.ok
+
+    def search(self, text: str, allowed_ids: set[int] | None, limit: int = 30) -> list[tuple[int, float]]:
+        if not self.ok:
             return []
-        scores = self.bm25.get_scores(_tokens(query.text))
-        candidates = [
-            (index, float(score))
-            for index, score in enumerate(scores)
-            if self._allowed(self.chunks[index], query)
-        ]
-        candidates.sort(key=lambda item: item[1], reverse=True)
-        candidates = candidates[: max(top_k * 4, 20)]
-        selected = [self.chunks[index] for index, _ in candidates]
-        rerank_scores = self.reranker(query.text, selected) if self.reranker else None
+        from qdrant_client import models as qm
+        vec = next(iter(self._embedder().query_embed([text]))).tolist()
+        flt = None
+        if allowed_ids is not None:  # hard filters already applied in Python; Qdrant searches only that set
+            flt = qm.Filter(must=[qm.HasIdCondition(has_id=list(allowed_ids))])
+        res = self.client.query_points(COLLECTION, query=vec, query_filter=flt, limit=limit, with_payload=False)
+        return [(p.id, p.score) for p in res.points]
+
+
+def _payload(c: Chunk) -> dict:
+    m = c.metadata
+    return {"chunk_id": c.chunk_id, "source_file": m.source_file, "document_role": m.document_role, "status": m.status,
+            "policy_version": m.policy_version, "access_class": m.access_class, "insurer": m.insurer,
+            "effective_from": m.effective_from, "effective_to": m.effective_to, "region": m.region,
+            "claim_cause": m.claim_cause, "claim_no": m.claim_no, "citation": c.citation}
+
+
+class Reranker:
+    def __init__(self):
+        self.model = None
+        self.failed = False
+
+    def scores(self, query: str, chunks: list[Chunk], budget_s: float = 1.5) -> list[float] | None:
+        if self.failed or os.environ.get("RAG_RERANK", "1") == "0":
+            return None
+        try:
+            if self.model is None:
+                from fastembed.rerank.cross_encoder import TextCrossEncoder
+                self.model = TextCrossEncoder(RERANK_MODEL, cache_dir=MODEL_CACHE)
+            t0 = time.time()
+            out = list(self.model.rerank(query, [dense_text(c)[:1200] for c in chunks]))
+            if time.time() - t0 > budget_s:
+                log.info(json.dumps({"rerank": f"over budget {time.time() - t0:.2f}s"}))
+            return [float(x) for x in out]
+        except Exception as e:
+            log.warning(json.dumps({"rerank": f"disabled: {type(e).__name__}"}))
+            self.failed = True
+            return None
+
+
+# ---------------------------------------------------------------- filters
+RECORD_ROLES = {"approval_email", "field_note", "customer_letter", "call_recording", "fax", "customer_chat",
+                "garage_audit", "siu_report", "it_ticket", "transcript"}
+
+
+def allowed(c: Chunk, q: RetrievalQuery) -> tuple[bool, str]:
+    m = c.metadata
+    if m.access_class == "siu_restricted" and q.user_role != "claims_manager" and not q.include_restricted:
+        return False, "siu_restricted"
+    if q.user_role == "customer" and m.document_role in RECORD_ROLES:
+        if not m.claim_no or m.claim_no not in q.own_claim_ids:
+            return False, "record of another customer"
+    if m.document_role == "it_ticket":
+        return False, "internal IT records are not claims evidence"
+    if m.status in NOT_CURRENT and m.status not in q.include_statuses and not q.include_drafts:
+        return False, f"status {m.status}"
+    if m.insurer not in q.insurers and "foreign" not in q.include_statuses:
+        return False, "other insurer"
+    if q.document_roles and m.document_role not in q.document_roles:
+        return False, "role"
+    if q.policy_version and m.document_role == "policy_wording" and m.policy_version and m.policy_version != q.policy_version:
+        return False, "policy version"
+    if q.region and m.region and m.document_role in ("circular", "regional_memo") and m.region != q.region:
+        return False, "region"
+    if m.evidence_type in ("rule", "table_row", "definition") and m.document_role != "policy_wording":
+        f = _d(m.effective_from)
+        if f and f > q.as_of and "future" not in q.include_statuses:
+            return False, "not yet effective"
+        t = _d(m.effective_to)
+        if t and t < q.as_of:
+            return False, "expired"
+    if m.evidence_type == "event" and (f := _d(m.effective_from)) and f > q.as_of:
+        return False, "event after the relevant date"
+    return True, ""
+
+
+def _d(s):
+    try:
+        return dt.date.fromisoformat(s) if s else None
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------- retriever
+class HybridRetriever:
+    """Metadata-first hybrid retriever. search() keeps the original API; retrieve() is the app entry point."""
+
+    def __init__(self, chunks: Iterable[Chunk], embedder: Callable | None = None, reranker: Callable | None = None,
+                 dense: DenseIndex | None = None, graph: Graph | None = None):
+        self.chunks = list(chunks)
+        self.bm25 = BM25Okapi([tokenize(index_text(c)) for c in self.chunks]) if self.chunks else None
+        self.dense = dense
+        self.graph = graph or build_graph(self.chunks)
+        self.reranker = reranker
+        self._ce = Reranker() if reranker is None and os.environ.get("RAG_RERANK", "1") != "0" else None
+        self.pos = {c.chunk_id: i for i, c in enumerate(self.chunks)}
+
+    def add_chunks(self, extra: list[Chunk]):
+        """Runtime-only chunks (e.g. the decrypted SIU file): lexical search only, never persisted."""
+        self.chunks += extra
+        self.bm25 = BM25Okapi([tokenize(index_text(c)) for c in self.chunks])
+        self.graph = build_graph(self.chunks)
+        self.pos = {c.chunk_id: i for i, c in enumerate(self.chunks)}
+
+    def search(self, query: RetrievalQuery, top_k: int = 8, rerank: bool = True) -> list[RetrievalResult]:
+        if not self.chunks:
+            return []
+        ok_idx = [i for i, c in enumerate(self.chunks) if allowed(c, query)[0]]
+        if not ok_idx:
+            return []
+        lex = self.bm25.get_scores(tokenize(query.text, expand=True))
+        lex_rank = sorted((i for i in ok_idx if lex[i] > 0), key=lambda i: -lex[i])[:50]
+        dense_hits = self.dense.search(expand_query(query.text), set(ok_idx), limit=50) if self.dense and self.dense.ok else []
+        dense_rank = [i for i, _ in dense_hits if i < len(self.chunks)]
+        dense_score = dict(dense_hits)
+        fused: dict[int, float] = {}
+        for rank_list in (lex_rank, dense_rank):
+            for r, i in enumerate(rank_list):
+                fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + r + 1)
+        ids = {x.upper() for x in re.findall(r"\b(?:CL-\d{2}-\d{7}|LS-PC-\d{2}-\d{6}|G-\d{3})\b", query.text, re.I)}
+        clause_ids = set(re.findall(r"\b(?:clause\s+)?([A-H]\d{1,2}[A-Z]?)\b", query.text)) | set(
+            re.findall(r"\b(\d{1,2}\.\d{1,2})\b", query.text))
+        for i in list(fused):
+            m = self.chunks[i].metadata
+            b = 0.0
+            if ids & {x for x in (m.claim_no, m.policy_no, m.garage_id) if x}:
+                b += 0.02
+            if m.clause and any(m.clause.endswith(" " + c) for c in clause_ids):
+                b += 0.02
+            if query.policy_version and m.policy_version == query.policy_version:
+                b += 0.004
+            b += {1: 0.006, 2: 0.005, 3: 0.003, 4: 0.001}.get(m.authority_tier, 0.0)
+            if m.extraction_confidence in ("low", "none"):
+                b -= 0.006
+            if m.status in NOT_CURRENT:
+                b -= 0.01
+            if m.status == "unavailable" and re.search(m.document_role.split("_")[-1], query.text, re.I):
+                b += 0.02  # "the fax of 11 December": the unreadable record itself is the evidence
+            if query.claim_cause and m.claim_cause and m.claim_cause != query.claim_cause:
+                b -= 0.004
+            fused[i] += b
+        ranked = sorted(fused, key=lambda i: -fused[i])
+        # one chunk per citation (scans OCR'd twice, repeated bulletin reminders)
+        out, seen_cit, seen_txt = [], set(), set()
+        for i in ranked:
+            c = self.chunks[i]
+            norm = re.sub(r"\W+", " ", c.text.lower()).strip()[:300]
+            if c.citation in seen_cit or norm in seen_txt:
+                continue
+            seen_cit.add(c.citation); seen_txt.add(norm)
+            out.append(i)
+            if len(out) >= max(top_k, 20):
+                break
+        scores = None
+        if rerank and len(out) > 1:
+            pool = out[:20]
+            if self.reranker:
+                scores = self.reranker(expand_query(query.text), [self.chunks[i] for i in pool])
+            elif self._ce:
+                scores = self._ce.scores(expand_query(query.text), [self.chunks[i] for i in pool])
+            if scores:
+                # Blend: cross-encoder order, with RRF as a tie-breaker so boosts still count.
+                order = sorted(range(len(pool)), key=lambda j: -(scores[j] + 400 * fused[pool[j]]))
+                out = [pool[j] for j in order] + out[20:]
         results = []
-        for rank, ((index, lexical), chunk) in enumerate(zip(candidates, selected)):
-            rerank = float(rerank_scores[rank]) if rerank_scores else 0.0
-            score = rerank if rerank_scores else lexical
-            results.append(RetrievalResult(
-                chunk=chunk,
-                score=score,
-                lexical_score=lexical,
-                rerank_score=rerank,
-                reason="metadata-filtered lexical retrieval" + (" + reranker" if rerank_scores else ""),
-            ))
-        results.sort(key=lambda result: result.score, reverse=True)
-        return results[:top_k]
+        for rank, i in enumerate(out[:top_k]):
+            results.append(RetrievalResult(chunk=self.chunks[i], score=fused[i], lexical_score=float(lex[i]),
+                                           semantic_score=float(dense_score.get(i, 0.0)),
+                                           rerank_score=float(scores[out.index(i)]) if scores and i in out[:20] else 0.0,
+                                           reason="bm25" + ("+dense" if dense_rank else "") + ("+rerank" if scores else "")))
+        return results
+
+    def retrieve(self, question: str, query: RetrievalQuery, k: int = 6) -> EvidenceSet:
+        hits = self.search(query, top_k=max(k, 8))
+        ctx = Context(as_of=query.as_of, city=query.city, region=query.region, cause=query.claim_cause)
+        primary = [h.chunk for h in hits if h.chunk.metadata.status != "unavailable"][:k]
+        unavailable = [h.chunk for h in hits[:k] if h.chunk.metadata.status == "unavailable"]
+        evidence, trace, unav2 = resolve(primary, ctx, self.graph)
+        # parent pull: a table row brings its table heading section along
+        for c in list(evidence):
+            if c.metadata.parent_id and c.metadata.parent_id in self.graph.by_id:
+                p = self.graph.by_id[c.metadata.parent_id]
+                if p not in evidence and len(evidence) < k + 4:
+                    evidence.append(p)
+        by_id = {h.chunk.chunk_id: h for h in hits}
+        results = [by_id.get(c.chunk_id) or RetrievalResult(chunk=c, score=0.0, reason="resolver") for c in evidence]
+        results = results[: k + 4]
+        unav = {c.chunk_id: c for c in unavailable + unav2}
+        return EvidenceSet(
+            chunks=results,
+            citations=list(dict.fromkeys(r.chunk.citation for r in results)),
+            resolver_trace=trace,
+            unavailable_sources=[{"source": c.metadata.source_file, "reason": dict(c.metadata.null_reasons).get("text", "unreadable"),
+                                  "claim_no": c.metadata.claim_no or ""} for c in unav.values()],
+        )
+
+
+# ---------------------------------------------------------------- build / load
+def _manifest(data_dir: Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(Path(__file__).parent.glob("*.py")):
+        h.update(p.read_bytes())
+    for root in (data_dir / "documents", ROOT / "derived"):
+        for f in sorted(p for p in root.rglob("*") if p.is_file()):
+            st = f.stat()
+            h.update(f"{f.name}|{st.st_size}|{int(st.st_mtime)}".encode())
+    return h.hexdigest()[:16]
+
+
+def build_index(data_dir: Path, with_dense: bool = True) -> tuple[list[Chunk], DenseIndex | None]:
+    chunks = ingest_data_room(IngestionConfig(data_dir))
+    INDEX_DIR.mkdir(parents=True, exist_ok=True)
+    (INDEX_DIR / "chunks.jsonl").write_text("\n".join(json.dumps(c.to_dict(), ensure_ascii=False) for c in chunks), encoding="utf-8")
+    build_graph(chunks).save(INDEX_DIR / "relations.json")
+    dense = None
+    if with_dense and os.environ.get("RAG_DENSE", "1") != "0":
+        dense = DenseIndex(INDEX_DIR / "qdrant")
+        dense.build(chunks)
+        if dense.client:
+            dense.client.close()
+    (INDEX_DIR / "manifest.json").write_text(json.dumps({"hash": _manifest(data_dir), "chunks": len(chunks),
+                                                         "dense": bool(dense and dense.ok), "embed_model": EMBED_MODEL}))
+    return chunks, dense
+
+
+_lock = threading.Lock()
+_retriever: HybridRetriever | None = None
+
+
+def get_hybrid(data_dir: Path | None = None) -> HybridRetriever:
+    """Load the persisted index (building it if missing or stale), then add runtime-only SIU chunks."""
+    global _retriever
+    with _lock:
+        if _retriever is not None:
+            return _retriever
+        from app.core.config import DATA_DIR
+        data_dir = data_dir or DATA_DIR
+        man = INDEX_DIR / "manifest.json"
+        fresh = man.exists() and json.loads(man.read_text()).get("hash") == _manifest(data_dir)
+        if not fresh:
+            build_index(data_dir)
+        chunks = [Chunk.from_dict(json.loads(l)) for l in (INDEX_DIR / "chunks.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        dense = None
+        if os.environ.get("RAG_DENSE", "1") != "0" and json.loads(man.read_text()).get("dense"):
+            dense = DenseIndex(INDEX_DIR / "qdrant")
+            dense.load()
+        r = HybridRetriever(chunks, dense=dense)
+        # SIU: decrypt at runtime only when the password is configured; replaces its 'unavailable' placeholder.
+        if os.environ.get("SIU_PDF_PASSWORD"):
+            siu = next((p for p in (data_dir / "documents").glob("23_SIU*.pdf")), None)
+            if siu:
+                extra = ingest_file(siu, IngestionConfig(data_dir, include_secrets=True), data_dir / "documents")
+                if extra and extra[0].metadata.status != "unavailable":
+                    # Replace the placeholder in place: Qdrant point ids are list positions and must not shift.
+                    at = next((i for i, c in enumerate(r.chunks) if c.metadata.source_file == siu.name), None)
+                    if at is not None:
+                        r.chunks[at] = extra[0]
+                        extra = extra[1:]
+                    r.add_chunks(extra)
+        log.info(json.dumps({"rag_index": {"chunks": len(r.chunks), "dense": bool(dense and dense.ok)}}))
+        _retriever = r
+        return r
+
+
+def retrieve(question: str, query: RetrievalQuery, k: int = 6) -> EvidenceSet:
+    return get_hybrid().retrieve(question, query, k)

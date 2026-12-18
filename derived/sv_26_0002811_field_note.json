@@ -1,0 +1,20 @@
+{
+ "source_file": "SV-26-0002811_field_note.jpg",
+ "source_path": "data/documents/17_Surveyor_Field_Notes/SV-26-0002811_field_note.jpg",
+ "sha256": "fa6a225988d087640a437f1aceba7b8abff77fbdfcf010aa5bdd5111ccfd32e9",
+ "method": "tesseract",
+ "status": "ok",
+ "reason": null,
+ "units": [
+  {
+   "page": 1,
+   "kind": "image",
+   "confidence": 86.4,
+   "confidence_label": "low",
+   "words": 87,
+   "text": "LaneSure General Insurance - Surveyor Field Note\nForm SV-FN-3 - Fill in ink - Strike through errors, initial Corrections (Manual 4 8)\nClaim no: CL-2.6-000281\nSurvey ID: SV-26-0002811 (Physical)\nVehicle: Hyundai i20 TN 37 BL @037\nDate / place: 14712/2@ A144, Coimbatore\nOdometer (km): Sette 1,@2,400 sD < high use\nDamage: Front bumper cracked, bonnet dented,\nLH headlamp broken, Radiator OX.\nRemarks: Taxi meter bracket under dash, rear\nseat worn, Customer Says personal use.\nRefer as per 4.6 before assessment,\nSurveyor: Shruti Das (ST-020)\nSignature\nShruti D.",
+   "note": "handwritten: OCR not reliable for handwriting or strike-throughs; use --vision"
+  }
+ ],
+ "created": "2026-12-19T02:56:44"
+}

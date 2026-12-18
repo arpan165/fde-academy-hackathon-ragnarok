@@ -7,7 +7,7 @@ import json
 import re
 
 from app.core import llm
-from app.core.retrieval import Chunk
+from app.core.retrieval import Chunk  # app-facing chunk (adapter over app/rag)
 
 NOT_AVAILABLE = "not available in LaneSure's records"
 
