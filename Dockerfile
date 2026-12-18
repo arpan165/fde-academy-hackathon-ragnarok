@@ -6,5 +6,7 @@ WORKDIR /srv
 COPY app/requirements.txt app/requirements.txt
 RUN pip install --no-cache-dir -r app/requirements.txt
 COPY . .
+# Build the chunk index once at image build time so a cold start only loads it.
+RUN python -c "from app.core.retrieval import build_chunks; c, t = build_chunks(); print(len(c), 'chunks;', len(t), 'files TODO')"
 # Set your keys and LLM_CHAIN as secrets or environment variables on your host, never in this file.
 CMD ["python", "-m", "app.main"]

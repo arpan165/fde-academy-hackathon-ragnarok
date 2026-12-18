@@ -24,6 +24,7 @@ DEFAULT_CHAIN = ",".join([
 ])
 TIMEOUT_S = float(os.environ.get("LLM_TIMEOUT_S", 8))
 COOLDOWN_S = 60
+DAILY_CAP_COOLDOWN_S = 30 * 60
 
 _cache: dict[str, tuple[str, str]] = {}
 _cooldown: dict[str, float] = {}
@@ -52,7 +53,7 @@ def complete(system: str, user: str, max_tokens: int = 600, json_mode: bool = Fa
         if not api_key:
             continue
         label = f"{base_url.split('//')[1].split('/')[0]}:{model}"
-        if _cooldown.get(label, 0) > time.time():
+        if _cooldown.get(label, 0) > time.time() or _cooldown.get(key_env, 0) > time.time():
             continue
         try:
             client = OpenAI(base_url=base_url, api_key=api_key, timeout=TIMEOUT_S, max_retries=0)
@@ -72,6 +73,8 @@ def complete(system: str, user: str, max_tokens: int = 600, json_mode: bool = Fa
         except Exception as e:  # rate limit, timeout, bad JSON mode support: move to the next provider
             msg = f"{type(e).__name__}: {str(e)[:120]}"
             log.warning(f"llm provider failed {label}: {msg}")
-            if "429" in msg or "rate" in msg.lower() or isinstance(e, TimeoutError) or "Timeout" in type(e).__name__:
+            if "per-day" in msg or "per day" in msg.lower():  # daily cap is per key: skip every model on it
+                _cooldown[key_env] = time.time() + DAILY_CAP_COOLDOWN_S
+            elif "429" in msg or "rate" in msg.lower() or isinstance(e, TimeoutError) or "Timeout" in type(e).__name__:
                 _cooldown[label] = time.time() + COOLDOWN_S
     return None, None
