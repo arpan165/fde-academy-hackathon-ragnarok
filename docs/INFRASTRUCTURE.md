@@ -20,7 +20,7 @@ is rebuilt, and if Qdrant or the model cannot load at all, retrieval falls back 
 
 | Component | Used for | Settings |
 |---|---|---|
-| **Cloud Run** service `fde-academy-hackathon-ragnarok` | Runs the container, public HTTPS URL | min = max = 1 instance, 2 GiB, 1 vCPU, 60 s timeout, unauthenticated |
+| **Cloud Run** service `fde-academy-hackathon-ragnarok` | Runs the container, public HTTPS URL (API at `/`, chat UI at `/ui/`) | min = max = 1 instance, 2 GiB, 1 vCPU, 3600 s timeout (caps a UI WebSocket session; `/ask` itself answers in seconds), unauthenticated |
 | **Cloud Build** | Builds the image from the `Dockerfile` on `gcloud run deploy --source .` (~10–15 min: model download + index build) | — |
 | **Artifact Registry** | Stores the built images | repository `cloud-run-source-deploy` |
 | **Secret Manager** | `openrouter-api-key`, `anthropic-api-key`, `siu-pdf-password` (Groq key not yet stored there), injected as env vars | readable by the Cloud Run runtime service account only |
@@ -31,6 +31,7 @@ is rebuilt, and if Qdrant or the model cannot load at all, retrieval falls back 
 | Component | Technology | Notes |
 |---|---|---|
 | HTTP API | FastAPI + uvicorn | `POST /ask`, `GET /health`, `GET /readyz`, `/docs` |
+| Chat UI | Streamlit (`ui/streamlit_app.py`), child process on `127.0.0.1:8501` | `/ui/` reverse-proxied by `app/ui_proxy.py` (HTTP + the `/ui/_stcore/stream` WebSocket); calls `POST /ask` over loopback, so identity, rate limits and redaction stay in the API. Browser voice input (Web Speech API, needs HTTPS). `UI_ENABLED=false` turns it off |
 | Claims database | SQLite file `data/database/lanesure_claims.db` | opened `mode=ro` + `query_only`; parameterised SELECTs only |
 | Vector store | Qdrant embedded (`qdrant-client` local mode) | `index/qdrant/` |
 | Keyword index | `rank_bm25`, in memory | built from `index/chunks.jsonl` at startup |
@@ -96,9 +97,12 @@ avoids cold starts.
 
 ```bash
 gcloud run deploy fde-academy-hackathon-ragnarok --source . --region asia-south1 --memory 2Gi --cpu 1 \
-  --min-instances 1 --max-instances 1 --timeout 60 --allow-unauthenticated \
+  --min-instances 1 --max-instances 1 --timeout 3600 --allow-unauthenticated \
   --set-secrets OPENROUTER_API_KEY=openrouter-api-key:latest,ANTHROPIC_API_KEY=anthropic-api-key:latest,SIU_PDF_PASSWORD=siu-pdf-password:latest
 ```
+
+The same deploy ships the UI: open `https://<service-url>/ui/`. A UI session reconnects automatically when Cloud Run
+closes its WebSocket at the timeout.
 
 `app/.env`, the local virtualenv and `index/` are excluded from the upload by `.gcloudignore` (which includes
 `.gitignore`).

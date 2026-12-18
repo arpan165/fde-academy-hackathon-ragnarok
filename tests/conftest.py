@@ -1,4 +1,8 @@
+import os
+
 import pytest
+
+os.environ.setdefault("UI_ENABLED", "false")  # tests never start the Streamlit child process
 
 
 @pytest.fixture(autouse=True)

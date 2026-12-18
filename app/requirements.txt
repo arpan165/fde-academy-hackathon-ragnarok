@@ -10,3 +10,9 @@ openai
 qdrant-client
 fastembed
 anthropic
+websockets
+httpx
+# Streamlit UI served at /ui (ui/streamlit_app.py via app/ui_proxy.py)
+streamlit>=1.40
+requests>=2.31
+redis>=5.0

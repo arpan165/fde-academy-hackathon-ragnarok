@@ -30,7 +30,7 @@ ROLES = {"customer": "Customer", "claims_executive": "Claims Executive", "claims
 
 
 def init_state() -> None:
-    defaults = {"authenticated": False, "user_id": "", "email": "", "display_name": "", "role": "customer", "messages": [], "conversation_id": str(uuid.uuid4()), "voice_transcript": "", "store_owner_key": ""}
+    defaults = {"authenticated": False, "user_id": "", "email": "", "display_name": "", "role": "customer", "messages": [], "conversation_id": str(uuid.uuid4()), "voice_transcript": "", "voice_seq": 0, "store_owner_key": ""}
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
 
@@ -42,6 +42,8 @@ def demo_auth() -> None:
     mode = st.radio("Account action", ["Sign in", "Sign up"], horizontal=True)
     with st.form("auth_form"):
         email = st.text_input("Email", placeholder="you@example.com")
+        # The backend checks this id against its customers / staff tables; an unknown id gets a polite refusal.
+        user_id = st.text_input("LaneSure user ID", placeholder="CU-10001 (customer) or ST-001 (staff)")
         password = st.text_input("Password", type="password")
         name = st.text_input("Name", placeholder="Your name") if mode == "Sign up" else ""
         if mode == "Sign up":
@@ -52,10 +54,10 @@ def demo_auth() -> None:
             st.warning("Demo mode only: role selection is not authentication. Use verified backend claims in production.")
         submitted = st.form_submit_button(mode)
     if submitted:
-        if not email or not password or (mode == "Sign up" and not name):
+        if not email or not password or not user_id.strip() or (mode == "Sign up" and not name):
             st.error("Complete all required fields.")
             return
-        demo_user_id = "CU-DEMO" if role == "customer" else "ST-DEMO"
+        demo_user_id = user_id.strip().upper()
         store_key = owner_key(demo_user_id, email)
         conversation_id = load_active_conversation(store_key) or str(uuid.uuid4())
         st.session_state.update(authenticated=True, user_id=demo_user_id, email=email, display_name=name or email.split("@", 1)[0], role=role, messages=[], conversation_id=conversation_id, store_owner_key=store_key)
@@ -132,13 +134,18 @@ def render_chat() -> None:
                 st.markdown(message["content"])
     st.subheader("Voice input")
     voice_result = voice_input(key=f"voice-{st.session_state.conversation_id}", language=os.getenv("VOICE_LANGUAGE", "en-IN"))
-    if isinstance(voice_result, dict) and voice_result.get("text"):
+    # The component keeps returning its last value on every rerun; adopt a transcript only once (by sequence number).
+    if isinstance(voice_result, dict) and voice_result.get("text") and voice_result.get("seq", 0) != st.session_state.voice_seq:
+        st.session_state.voice_seq = voice_result.get("seq", 0)
         st.session_state.voice_transcript = voice_result["text"]
     if isinstance(voice_result, dict) and voice_result.get("status") == "unsupported":
         st.caption("Browser speech recognition is unavailable; use the text box below.")
-    st.session_state.voice_transcript = st.text_area("Transcript (edit before sending)", value=st.session_state.voice_transcript)
+    transcript = st.text_area("Transcript (edit before sending)", value=st.session_state.voice_transcript)
+    send_voice = st.button("Send transcript", disabled=not transcript.strip())
+    st.session_state.voice_transcript = transcript
     question = st.chat_input("Ask a question about a policy or claim")
-    question = question or (st.session_state.voice_transcript.strip() or None)
+    if not question and send_voice:
+        question = transcript.strip() or None
     if question:
         st.session_state.messages.append({"role": "user", "content": question})
         save_messages(st.session_state.store_owner_key, st.session_state.conversation_id, st.session_state.messages)
@@ -151,7 +158,9 @@ def render_chat() -> None:
                 render_response(response)
                 st.session_state.messages.append({"role": "assistant", "content": response})
                 save_messages(st.session_state.store_owner_key, st.session_state.conversation_id, st.session_state.messages)
-        st.session_state.voice_transcript = ""
+        if send_voice:
+            st.session_state.voice_transcript = ""
+            st.rerun()
 
 
 def main() -> None:
