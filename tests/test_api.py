@@ -29,3 +29,5 @@ def test_malformed_422():
 def test_unknown_role_refused():
     r = ask("What is the status of CL-26-0001184?", role="admin").json()
     assert r["refused"] is True
+def test_health_alias():
+    assert client.get("/health").json() == {"ok": True}

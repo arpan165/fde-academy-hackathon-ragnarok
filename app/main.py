@@ -26,7 +26,8 @@ async def lifespan(_app):
 app = FastAPI(title="LaneSure claims assistant", version="0.1.0", lifespan=lifespan)
 
 
-@app.get("/healthz")
+@app.get("/health")
+@app.get("/healthz")  # Cloud Run's front end reserves /healthz, so /health is the one that works when deployed
 def healthz():
     return {"ok": True}
 

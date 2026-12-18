@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| Live assistant | [https://YOUR-URL/ask, and https://YOUR-URL/docs to try it] |
+| Live assistant | https://fde-academy-hackathon-ragnarok-42610058276.asia-south1.run.app/ask, and [/docs](https://fde-academy-hackathon-ragnarok-42610058276.asia-south1.run.app/docs) to try it |
 | Video walkthrough | [link, 8 to 10 minutes, see hackathon/VIDEO.md] |
 | Team | [name and GitHub handle for each person] |
 
