@@ -47,7 +47,7 @@ every implementation of this assistant should follow:
 ```bash
 pip install -r app/requirements.txt
 cp app/.env.example app/.env        # then paste your keys into app/.env
-python app/app.py                   # serves http://localhost:8000/ask
+python -m app.main                  # serves http://localhost:8000/ask
 ```
 
 [Change these lines if your start command is different. The judges run exactly what is written here.]
