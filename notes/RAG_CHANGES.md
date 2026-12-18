@@ -8,6 +8,8 @@ the only changes made outside `app/rag`, each the minimum needed to integrate.
 | `app/core/retrieval.py` | Replaced main's BM25 implementation with a thin adapter over `app/rag`. Same `get_retriever().search(query, ctx, filters, k)` interface and `Chunk` shape (id, file, clause_id, citation, status, version, meta, text); adds `evidence()` returning the full `EvidenceSet`, and `build_query()` mapping the app context (role, own claims, policy version, relevant date, city/region/cause, statuses the question names) to a `RetrievalQuery`. | One retrieval layer instead of two; the pipeline and composer keep working unchanged. |
 | `app/core/pipeline.py` (`handle_doc`, helpers) | Calls `evidence()` instead of two `search()` calls; passes the resolver trace to the composer as notes; when the question is about a specific record that is unreadable (fax, scan, recording), returns `value: "not_found"` deterministically, citing that file and manual 2.8; relevant date for "policies starting on <date>" questions. | Resolver output and unavailable sources must reach the answer. |
 | `app/core/composer.py` | Import comment only. | — |
+| `app/core/pipeline.py` (`handle_doc` order) | Resolved evidence first; the top 2 wording/add-on clauses inserted at position 3 if missing (was: wording first). | The rule in force (e.g. circular 43 for the photo limit) must lead; the template fallback quotes the first chunk. |
+| `app/core/pipeline.py` (memory) | Passes the conversation's last claim to `evidence()` for follow-ups. | Follow-up entity carry-over. |
 | `.gitignore` | `index/` (built at image build / first start), `fde/`, `.cache/`. | Built artefacts are not committed; `derived/` is. |
 
 ## Needed from the app layer (not built here; ask before building)
@@ -33,5 +35,9 @@ belongs to the router / tools / pipeline owners.
 6. **Labour rate (E11):** rate-card rows (with cached formula values and the hidden multiplier sheet) are now
    retrievable; the amount (base rate × tier multiplier for the garage's city tier from `garages`) should be computed
    in code, like the payable calculator.
-7. **SIU (E7a):** set `SIU_PDF_PASSWORD` (Secret Manager on Cloud Run) so the PDF is decrypted at runtime for
+7. **Router: questions about a record with a claim id** ("what did the fax of 11 December say about claim X") go to
+   `claim_lookup` → surveyor remarks. It still returns `not_found` (E8 passes), but the reply says "no survey record"
+   instead of "the fax cannot be read". Suggest: when the question names a document type (fax, letter, recording,
+   chat, field note), route to `doc_question`, where retrieval returns the unreadable source.
+8. **SIU (E7a):** set `SIU_PDF_PASSWORD` (Secret Manager on Cloud Run) so the PDF is decrypted at runtime for
    managers; the pipeline's SIU decline for non-managers stays as is.

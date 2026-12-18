@@ -192,13 +192,14 @@ def _relevant_date(q: str, r: Route):
 def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
     filters, extra = _doc_filters(q, ctx, r, trace)
     ev = evidence(q, ctx, filters, k=6, as_of=_relevant_date(q, r), claim_no=trace.get("memory_claim"))
-    # Wording/add-on clauses lead the material (manual 2.1: the wording prevails).
+    # The resolved, in-force evidence leads; the best wording/add-on clauses are always included too
+    # (manual 2.1: the wording prevails), but they no longer push the rule in force out of first place.
     gov = evidence(q, ctx, {**filters, "doc_types": ["wording", "addon_wording"]}, k=2)
-    chunks = [AppChunk.from_rag(x.chunk) for x in gov.chunks[:2]]
-    for x in ev.chunks:
+    chunks = [AppChunk.from_rag(x.chunk) for x in ev.chunks[:6]]
+    for x in gov.chunks[:2]:
         c = AppChunk.from_rag(x.chunk)
-        if c.citation not in {y.citation for y in chunks} and len(chunks) < 8:
-            chunks.append(c)
+        if c.citation not in {y.citation for y in chunks}:
+            chunks.insert(min(2, len(chunks)), c)
     trace["chunks"] = [c.id for c in chunks]
     trace["notes"] += ev.resolver_trace[:6]
     # The question is about a specific record we cannot read: say so, never guess (manual 2.8).
