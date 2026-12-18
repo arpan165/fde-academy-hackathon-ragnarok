@@ -52,3 +52,12 @@ def test_garage_status():
     assert get_garage_status(EXEC, "G-220", dt.date(2026, 6, 10)).value == "no"  # corrected to 15 June
     assert any("bulletin_2026-11-16" in s for s in get_garage_status(EXEC, "G-114").sources)
     assert any("bulletin_2026-12-07" in s for s in get_garage_status(EXEC, "G-131").sources)
+
+
+def test_approver():
+    from app.core.fmt import inr
+    from app.core.tools.approver import get_approver
+    assert get_approver(EXEC, "CL-26-0002235").value == "Claims Executive"  # B3: 54,400 on record
+    assert get_approver(EXEC, "CL-26-0002389").value == "Head of Claims"    # total loss, SOP section 5
+    assert any("Claims_Desk_SOP" in s and "section 5" in s for s in get_approver(EXEC, "CL-26-0002235").sources)
+    assert inr(274000) == "₹2,74,000" and inr(35970) == "₹35,970" and inr(150000) == "₹1,50,000"
