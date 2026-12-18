@@ -46,6 +46,8 @@ SYNONYMS = {
     "cap": "limit up to", "maximum": "limit up to", "most": "limit up to", "consumable": "consumables",
     "deductible": "compulsory deductible", "photos": "photographs", "photo": "photographs",
     "hospitalisation": "hospital", "garage": "network", "authorised": "authorisation", "authorized": "authorisation",
+    "payable": "calculated order", "owe": "payable calculated order", "calculate": "calculated order", "pay": "payable",
+    "began": "commence", "begins": "commence", "started": "commence",
 }
 
 
@@ -181,6 +183,18 @@ class Reranker:
 # ---------------------------------------------------------------- filters
 RECORD_ROLES = {"approval_email", "field_note", "customer_letter", "call_recording", "fax", "customer_chat",
                 "garage_audit", "siu_report", "it_ticket", "transcript"}
+RECORD_WORDS = {"approval_email": r"\bemail|approval (mail|e-?mail)|approved by|rejected by",
+                "transcript": r"\bhelpline|\bcall(er|s)?\b|transcript", "call_recording": r"record(ed|ing)|\bcall\b|helpline",
+                "fax": r"\bfax", "customer_chat": r"\bchat|whatsapp|message", "customer_letter": r"letter|authoris|authoriz",
+                "field_note": r"field note|surveyor|odometer", "garage_audit": r"\baudit", "siu_report": r"\bsiu\b|investigation"}
+CONTACT = re.compile(r"(?:\+91[ -]?\d{5}[ -]?\d{5}|\b0\d{4}[ -]\d{5}\b|\b[6-9]\d{9}\b|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b)")
+
+
+def mask_for_role(c: Chunk, role: str) -> Chunk:
+    """Defence in depth: contacts in returned evidence are masked to the last four characters except for managers."""
+    if role == "claims_manager" or not CONTACT.search(c.text):
+        return c
+    return replace(c, text=CONTACT.sub(lambda m: "XXXX" + m.group(0)[-4:], c.text))
 
 
 def allowed(c: Chunk, q: RetrievalQuery) -> tuple[bool, str]:
@@ -192,6 +206,14 @@ def allowed(c: Chunk, q: RetrievalQuery) -> tuple[bool, str]:
             return False, "record of another customer"
     if m.document_role == "it_ticket":
         return False, "internal IT records are not claims evidence"
+    if m.document_role in RECORD_ROLES and m.status != "unavailable":
+        # A record about one claim is evidence only when the question names that claim or that kind of record.
+        named_claims = set(re.findall(r"\bCL-\d{2}-\d{7}\b", q.text.upper()))
+        kind = RECORD_WORDS.get(m.document_role)
+        if m.claim_no and m.claim_no not in named_claims and not (kind and re.search(kind, q.text, re.I) and not named_claims):
+            return False, "record about another claim"
+        if not m.claim_no and not (kind and re.search(kind, q.text, re.I)):
+            return False, "record not asked about"
     if m.status in NOT_CURRENT and m.status not in q.include_statuses and not q.include_drafts:
         return False, f"status {m.status}"
     if m.insurer not in q.insurers and "foreign" not in q.include_statuses:
@@ -203,12 +225,13 @@ def allowed(c: Chunk, q: RetrievalQuery) -> tuple[bool, str]:
     if q.region and m.region and m.document_role in ("circular", "regional_memo") and m.region != q.region:
         return False, "region"
     if m.evidence_type in ("rule", "table_row", "definition") and m.document_role != "policy_wording":
+        on = {"loss_date": q.loss_date, "intimation_date": q.intimation_date}.get(m.window_basis or "") or q.as_of
         f = _d(m.effective_from)
-        if f and f > q.as_of and "future" not in q.include_statuses:
-            return False, "not yet effective"
+        if f and f > on and "future" not in q.include_statuses:
+            return False, "not yet effective" if not m.window_basis else f"outside its {m.window_basis.replace('_', ' ')} window"
         t = _d(m.effective_to)
-        if t and t < q.as_of:
-            return False, "expired"
+        if t and t < on:
+            return False, "expired" if not m.window_basis else f"outside its {m.window_basis.replace('_', ' ')} window"
     if m.evidence_type == "event" and (f := _d(m.effective_from)) and f > q.as_of:
         return False, "event after the relevant date"
     return True, ""
@@ -274,8 +297,8 @@ class HybridRetriever:
                 b -= 0.006
             if m.status in NOT_CURRENT:
                 b -= 0.01
-            if m.status == "unavailable" and re.search(m.document_role.split("_")[-1], query.text, re.I):
-                b += 0.02  # "the fax of 11 December": the unreadable record itself is the evidence
+            if m.status == "unavailable" and (kind := RECORD_WORDS.get(m.document_role)) and re.search(kind, query.text, re.I):
+                b += 0.03  # "the fax of 11 December": the unreadable record itself is the evidence
             if query.claim_cause and m.claim_cause and m.claim_cause != query.claim_cause:
                 b -= 0.004
             fused[i] += b
@@ -291,7 +314,7 @@ class HybridRetriever:
             out.append(i)
             if len(out) >= max(top_k, 20):
                 break
-        scores = None
+        scores, ce_by_idx = None, {}
         if rerank and len(out) > 1:
             pool = out[:20]
             if self.reranker:
@@ -299,22 +322,31 @@ class HybridRetriever:
             elif self._ce:
                 scores = self._ce.scores(expand_query(query.text), [self.chunks[i] for i in pool])
             if scores:
-                # Blend: cross-encoder order, with RRF as a tie-breaker so boosts still count.
-                order = sorted(range(len(pool)), key=lambda j: -(scores[j] + 400 * fused[pool[j]]))
-                out = [pool[j] for j in order] + out[20:]
+                ce_by_idx = {pool[j]: scores[j] for j in range(len(pool))}
+                # Blend: cross-encoder order, with RRF as a tie-breaker so boosts still count. An 'unavailable'
+                # placeholder says "not readable", which a cross-encoder scores as irrelevant: it keeps its place.
+                fixed = {j: pool[j] for j in range(len(pool)) if self.chunks[pool[j]].metadata.status == "unavailable"}
+                movable = [j for j in range(len(pool)) if j not in fixed]
+                order = sorted(movable, key=lambda j: -(scores[j] + 400 * fused[pool[j]]))
+                reranked = [pool[j] for j in order]
+                for j, idx in sorted(fixed.items()):
+                    reranked.insert(j, idx)
+                out = reranked + out[20:]
         results = []
         for rank, i in enumerate(out[:top_k]):
             results.append(RetrievalResult(chunk=self.chunks[i], score=fused[i], lexical_score=float(lex[i]),
                                            semantic_score=float(dense_score.get(i, 0.0)),
-                                           rerank_score=float(scores[out.index(i)]) if scores and i in out[:20] else 0.0,
+                                           rerank_score=float(ce_by_idx.get(i, 0.0)),
                                            reason="bm25" + ("+dense" if dense_rank else "") + ("+rerank" if scores else "")))
         return results
 
     def retrieve(self, question: str, query: RetrievalQuery, k: int = 6) -> EvidenceSet:
         hits = self.search(query, top_k=max(k, 8))
-        ctx = Context(as_of=query.as_of, city=query.city, region=query.region, cause=query.claim_cause)
+        ctx = Context(as_of=query.as_of, loss_date=query.loss_date, intimation_date=query.intimation_date,
+                      city=query.city, region=query.region, cause=query.claim_cause)
         primary = [h.chunk for h in hits if h.chunk.metadata.status != "unavailable"][:k]
-        unavailable = [h.chunk for h in hits[:k] if h.chunk.metadata.status == "unavailable"]
+        unavailable = [h.chunk for h in hits[:k + 2] if h.chunk.metadata.status == "unavailable"]
+        hit_rank = {h.chunk.chunk_id: i for i, h in enumerate(hits)}
         evidence, trace, unav2 = resolve(primary, ctx, self.graph)
         # parent pull: a table row brings its table heading section along
         for c in list(evidence):
@@ -324,14 +356,15 @@ class HybridRetriever:
                     evidence.append(p)
         by_id = {h.chunk.chunk_id: h for h in hits}
         results = [by_id.get(c.chunk_id) or RetrievalResult(chunk=c, score=0.0, reason="resolver") for c in evidence]
-        results = results[: k + 4]
+        results = [replace(r, chunk=mask_for_role(r.chunk, query.user_role)) for r in results[: k + 4]]
         unav = {c.chunk_id: c for c in unavailable + unav2}
         return EvidenceSet(
             chunks=results,
             citations=list(dict.fromkeys(r.chunk.citation for r in results)),
             resolver_trace=trace,
             unavailable_sources=[{"source": c.metadata.source_file, "reason": dict(c.metadata.null_reasons).get("text", "unreadable"),
-                                  "claim_no": c.metadata.claim_no or ""} for c in unav.values()],
+                                  "claim_no": c.metadata.claim_no or "", "rank": hit_rank.get(c.chunk_id, 99)}
+                                 for c in unav.values()],
         )
 
 

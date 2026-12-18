@@ -135,6 +135,8 @@ def build_graph(chunks: list[Chunk]) -> Graph:
 @dataclass
 class Context:
     as_of: dt.date
+    loss_date: dt.date | None = None
+    intimation_date: dt.date | None = None
     city: str | None = None
     region: str | None = None
     cause: str | None = None   # collision | flood
@@ -154,10 +156,12 @@ def in_force(c: Chunk, ctx: Context, g: Graph) -> tuple[bool, str]:
         return False, f"{c.citation} is {m.status}"
     if m.evidence_type in ("rule", "definition", "table_row"):
         f, t = _d(m.effective_from), _d(m.effective_to)
-        if f and ctx.as_of < f and m.document_role not in ("policy_wording",):
-            return False, f"{c.citation} takes effect only from {f:%d %B %Y}"
-        if t and ctx.as_of > t and m.document_role not in ("policy_wording",):
-            return False, f"{c.citation} ended on {t:%d %B %Y}"
+        on = {"loss_date": ctx.loss_date, "intimation_date": ctx.intimation_date}.get(m.window_basis or "") or ctx.as_of
+        what = f"for {m.window_basis.replace('_', ' ')}s " if m.window_basis else ""
+        if f and on < f and m.document_role not in ("policy_wording",):
+            return False, f"{c.citation} applies {what}only from {f:%d %B %Y}"
+        if t and on > t and m.document_role not in ("policy_wording",):
+            return False, f"{c.citation} applies {what}only up to {t:%d %B %Y}"
     for r in g.incoming(c):
         rd = _d(r.date)
         if r.relation == "withdraws" and (rd is None or rd <= ctx.as_of):
@@ -175,8 +179,9 @@ def in_force(c: Chunk, ctx: Context, g: Graph) -> tuple[bool, str]:
 def resolve(hits: list[Chunk], ctx: Context, g: Graph, max_added: int = 6) -> tuple[list[Chunk], list[str], list[Chunk]]:
     """Return (evidence in force, trace, unavailable chunks reached by following relations)."""
     evidence, trace, unavailable, seen = [], [], [], set()
+    deferred: list[tuple[Chunk, str]] = []  # cross-references/definitions go after every primary hit
 
-    def push(c: Chunk, why: str | None = None):
+    def push(c: Chunk, why: str | None = None, after: Chunk | None = None):
         if c.chunk_id in seen or any(e.citation == c.citation for e in evidence):
             return
         seen.add(c.chunk_id)
@@ -184,7 +189,10 @@ def resolve(hits: list[Chunk], ctx: Context, g: Graph, max_added: int = 6) -> tu
             unavailable.append(c)
             trace.append(f"needed {c.metadata.source_file} but it is unreadable")
             return
-        evidence.append(c)
+        if after is not None and after in evidence:
+            evidence.insert(evidence.index(after) + 1, c)  # the rule in force sits next to the one it changes
+        else:
+            evidence.append(c)
         if why:
             trace.append(why)
 
@@ -204,7 +212,7 @@ def resolve(hits: list[Chunk], ctx: Context, g: Graph, max_added: int = 6) -> tu
             if r.relation == "amends":
                 sok, swhy = in_force(src, ctx, g)
                 if sok and (rd is None or rd <= ctx.as_of):
-                    push(src, f"{h.citation} is amended by {src.citation} (in force from {rd:%d %B %Y})" if rd else None); added += 1
+                    push(src, f"{h.citation} is amended by {src.citation} (in force from {rd:%d %B %Y})" if rd else None, after=h); added += 1
                 else:
                     trace.append(f"not applied: {swhy or src.citation + ' not yet in force'}")
             elif r.relation == "replaces":
@@ -215,7 +223,7 @@ def resolve(hits: list[Chunk], ctx: Context, g: Graph, max_added: int = 6) -> tu
                     trace.append(f"{src.citation} replaces {h.citation} only from {rd:%d %B %Y}")
                     continue
                 push(src, f"{h.citation} is replaced{' for ' + r.scope + ' claims' if r.scope else ''} by {src.citation}"
-                          + (f" from {rd:%d %B %Y}" if rd else "")); added += 1
+                          + (f" from {rd:%d %B %Y}" if rd else ""), after=h); added += 1
             elif r.relation == "withdraws" and (rd is None or rd <= ctx.as_of):
                 push(src, f"{h.citation} withdrawn by {src.citation}"); added += 1
         for rel, dst in [(r.relation, r.dst) for r in g.relations if r.src == h.chunk_id]:
@@ -229,9 +237,11 @@ def resolve(hits: list[Chunk], ctx: Context, g: Graph, max_added: int = 6) -> tu
                         continue
                     tok, twhy = in_force(t, ctx, g) if t.metadata.status != "unavailable" else (True, "")
                     if tok:
-                        push(t, f"{h.citation} refers to {t.citation}"); added += 1
+                        deferred.append((t, f"{h.citation} refers to {t.citation}")); added += 1
                     else:
                         trace.append(f"not applied: {twhy}")
+    for t, why in deferred:
+        push(t, why)
     # drop anything that a later step showed to be withdrawn
     evidence = [c for c in evidence if in_force(c, ctx, g)[0]]
     return evidence, trace, unavailable

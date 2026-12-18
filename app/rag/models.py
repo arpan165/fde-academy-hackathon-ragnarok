@@ -44,6 +44,7 @@ class EvidenceMetadata:
     cell_range: str | None = None
     timestamp: str | None = None
     context: str | None = None  # heading the chunk sits under, e.g. "Part G. No Claim Bonus"
+    window_basis: str | None = None   # "loss_date" | "intimation_date" | None (= the decision date, today)
     extraction_method: str = "direct"
     extraction_confidence: str = "high"   # high | medium | low | none
     access_class: str = "internal"        # public | internal | siu_restricted
@@ -114,6 +115,8 @@ class RetrievalQuery:
     insurers: tuple[str, ...] = ("LaneSure",)
     user_role: str = "claims_executive"
     own_claim_ids: frozenset[str] = frozenset()
+    loss_date: date | None = None         # when a claim is known: rule windows "for losses between ..." use this
+    intimation_date: date | None = None   # rule windows "claims intimated on or after ..." use this
 
 
 @dataclass(frozen=True)

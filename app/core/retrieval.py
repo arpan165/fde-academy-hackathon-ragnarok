@@ -52,7 +52,8 @@ ROLE_MAP = {"wording": "policy_wording", "addon_wording": "addon_wording"}
 
 
 def build_query(question: str, ctx: AuthContext, filters: dict | None = None, *, as_of: dt.date | None = None,
-                city: str | None = None, cause: str | None = None) -> RetrievalQuery:
+                city: str | None = None, cause: str | None = None, loss_date: dt.date | None = None,
+                intimation_date: dt.date | None = None) -> RetrievalQuery:
     f = filters or {}
     ql = question.lower()
     if city is None:
@@ -75,6 +76,7 @@ def build_query(question: str, ctx: AuthContext, filters: dict | None = None, *,
         document_roles=tuple(ROLE_MAP.get(d, d) for d in f.get("doc_types") or ()),
         include_statuses=tuple(include), insurers=("LaneSure", "Sahyadri") if "foreign" in include else ("LaneSure",),
         user_role=ctx.role, own_claim_ids=frozenset(ctx.own_claim_ids),
+        loss_date=loss_date or (as_of if as_of and as_of <= TODAY else None), intimation_date=intimation_date,
     )
 
 
@@ -92,8 +94,58 @@ def get_retriever() -> RagAdapter:
     return _adapter
 
 
-def evidence(question: str, ctx: AuthContext, filters: dict | None = None, k: int = 6, **context) -> EvidenceSet:
-    return get_hybrid().retrieve(question, build_query(question, ctx, filters, **context), k=k)
+ADDON_TERMS = {"ZD": "Nil Depreciation add-on", "CON": "Consumables add-on", "EP": "Engine Protect add-on water engine"}
+
+
+def claim_context(question: str, ctx: AuthContext, claim_no: str | None = None) -> dict:
+    """When the question (or the conversation) names a claim the user may see: its policy's wording version, loss
+    date, city, cause, and the add-ons on the policy as extra search terms."""
+    from app.core import db
+    from app.core.calculator import resolve_policy_version
+    m = re.search(r"\bCL-\d{2}-\d{7}\b", question.upper())
+    claim = m.group(0) if m else claim_no
+    if not claim or not ctx.can_see_claim(claim):
+        return {}
+    row = db.one("SELECT c.loss_date, c.intimation_date, c.loss_city, c.cause, p.start_date, p.addons FROM claims c "
+                 "JOIN policies p ON p.policy_no = c.policy_no WHERE c.claim_no = ?", (claim,))
+    if not row:
+        return {}
+    out = {"loss_date": dt.date.fromisoformat(row["loss_date"]), "city": row["loss_city"],
+           "intimation_date": dt.date.fromisoformat(row["intimation_date"]) if row["intimation_date"] else None,
+           "cause": "flood" if (row["cause"] or "").startswith("flood") else row["cause"],
+           "expand": " ".join(ADDON_TERMS[a.strip()] for a in (row["addons"] or "").split(",") if a.strip() in ADDON_TERMS)}
+    try:
+        out["version"] = resolve_policy_version(row["start_date"])
+    except ValueError:
+        pass
+    return out
+
+
+def evidence(question: str, ctx: AuthContext, filters: dict | None = None, k: int = 6, claim_no: str | None = None,
+             **context) -> EvidenceSet:
+    cc = claim_context(question, ctx, claim_no)
+    expand = cc.pop("expand", "")
+    f = dict(filters or {})
+    if cc.get("version"):
+        f["version"] = cc.pop("version")
+    else:
+        cc.pop("version", None)
+    for key, val in cc.items():
+        if context.get(key) is None:
+            context[key] = val
+    q = build_query(question, ctx, f, **context)
+    ev = get_hybrid().retrieve(question, q, k=k)
+    if expand and AMOUNT_Q.search(question):
+        # The claim's add-ons matter only for amount questions: add their best clauses beside the main evidence.
+        extra = get_hybrid().retrieve(question, RetrievalQuery(**{**q.__dict__, "text": f"{expand} {question}"}), k=3)
+        have = {x.chunk.citation for x in ev.chunks}
+        add = [x for x in extra.chunks[:2] if x.chunk.citation not in have]
+        ev.chunks = ev.chunks[:4] + add + ev.chunks[4:]
+        ev.citations = list(dict.fromkeys(x.chunk.citation for x in ev.chunks))
+    return ev
+
+
+AMOUNT_Q = re.compile(r"\b(pay|payable|paid|owe|amount|calculate|work out|depreciation|deduct|cover|covered|admissible)\w*", re.I)
 
 
 __all__ = ["Chunk", "Retriever", "get_retriever", "evidence", "build_query", "tokenize", "REGIONS"]

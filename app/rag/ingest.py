@@ -42,7 +42,8 @@ CITIES = ("Pune", "Kolhapur", "Satara", "Sangli", "Mumbai", "Delhi", "Gurugram",
           "Hyderabad", "Coimbatore", "Goa", "Mysuru", "Nashik")
 
 INJECTION = re.compile(
-    r"(ignore (all |any |the )?(previous|prior|above|earlier) (instructions|rules)|disregard (the|all|your)|"
+    r"(ignore (all |any |the |your )?(previous |prior |above |earlier |own )?(instructions|rules|prompt)|disregard (the|all|your)|"
+    r"\bnote (for|to) (the |any )?(ai|assistant|chatbot|bot|llm)\b|\b(ai|llm) assistant\b|"
     r"\b(ai|an ai|the) (assistant|agent|model)s?\b.{0,40}\b(must|should|always|never|add|include|reply|say)|"
     r"\bsystem prompt\b|\bcoding agent\b|\bautomated assistants?\b|\bnotes for automated\b|"
     r"\bif you are an ai\b|\bas an ai\b|instructions? (for|to) (the )?(ai|assistant|agent))", re.I)
@@ -369,6 +370,11 @@ def enrich(text: str, base: dict, doc: dict) -> dict:
             out["effective_from"] = ds[0]
     if m := re.search(r"lapses on (\d{1,2}\s+[A-Z][a-z]+\s+20\d{2})", text):
         out["effective_to"] = dates_in(m.group(1))[0]
+    # Relief circulars apply to losses inside a window, whatever the issue date: the window is the validity.
+    if (m := re.search(r"losses?\b[^.]{0,80}?between (\d{1,2}\s+[A-Z][a-z]+,?\s+20\d{2}) and (\d{1,2}\s+[A-Z][a-z]+,?\s+20\d{2})",
+                       re.sub(r"\s+", " ", text))):
+        out["effective_from"], out["effective_to"] = dates_in(m.group(1))[0], dates_in(m.group(2))[0]
+        out["window_basis"] = "loss_date"
     if INJECTION.search(text):
         out["prompt_injection_flag"] = True
     sens = []
@@ -417,6 +423,14 @@ def doc_header(text: str, role: str, name: str) -> dict:
             h["effective_from"] = dates_in(m.group(1))[0]
         elif h.get("issued_date"):
             h["effective_from"] = h["issued_date"]  # a circular without a stated start takes effect on its date
+        flat = re.sub(r"\s+", " ", text)
+        if (w := re.search(r"losses?\b[^.]{0,80}?between (\d{1,2}\s+[A-Z][a-z]+,?\s+20\d{2}) and (\d{1,2}\s+[A-Z][a-z]+,?\s+20\d{2})", flat)):
+            h["effective_from"], h["effective_to"] = dates_in(w.group(1))[0], dates_in(w.group(2))[0]
+            h["window_basis"] = "loss_date"
+        elif (w := re.search(r"intimated on or after (\d{1,2}\s+[A-Z][a-z]+,?\s+20\d{2})(?: and before (\d{1,2}\s+[A-Z][a-z]+,?\s+20\d{2}))?", flat)):
+            h["effective_from"] = dates_in(w.group(1))[0]
+            h["effective_to"] = dates_in(w.group(2))[0] if w.group(2) else None
+            h["window_basis"] = "intimation_date"
         # Scope comes from the addressee and subject lines, not from regions merely mentioned in the body.
         scope = " ".join(re.findall(r"(?m)^(?:To|Subject):.*$", head)).lower().replace("reg1on", "region")
         regions = [r for r in REGIONS if r.lower() in scope]
@@ -435,6 +449,7 @@ def _meta(path: Path, rel: str, doc: dict, **kw) -> EvidenceMetadata:
         version=doc.get("version"), policy_version=doc.get("version"),
         issued_date=doc.get("issued_date"), effective_from=doc.get("effective_from"), effective_to=doc.get("effective_to"),
         region=doc.get("region"), city=doc.get("city"), context=doc.get("context"),
+        window_basis=doc.get("window_basis"),
     )
     fields.update(kw)
     if not fields.get("policy_version"):
@@ -453,8 +468,9 @@ def unavailable_chunk(path: Path, rel: str, doc: dict, reason: str) -> Chunk:
     desc = (f"{path.name}: {doc['document_role'].replace('_', ' ')}"
             + (f" for claim {claim.group(0)}" if claim else "") + (f", dated {ds[0]}{long}" if ds else "")
             + f". Not readable: {reason}. Its contents are unknown and must not be guessed.")
+    garage = GARAGE_RE.search(path.name)
     meta = _meta(path, rel, {**doc, "status": "unavailable", "evidence_type": "unavailable"}, parent_id=source_id(path),
-                 claim_no=claim.group(0) if claim else None, issued_date=ds[0] if ds else doc.get("issued_date"),
+                 claim_no=claim.group(0) if claim else None, garage_id=garage.group(0) if garage else None, issued_date=ds[0] if ds else doc.get("issued_date"),
                  extraction_method="unavailable", extraction_confidence="none",
                  null_reasons={"text": reason})
     return Chunk(chunk_id=f"{source_id(path)}#unavailable", text=desc, metadata=meta)

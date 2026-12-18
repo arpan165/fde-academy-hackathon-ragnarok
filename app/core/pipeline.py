@@ -167,7 +167,7 @@ def _doc_filters(q: str, ctx: AuthContext, r: Route, trace: dict) -> tuple[dict,
             version = resolve_policy_version(pol["start_date"])
             trace["notes"].append(f"policy {pno} started {pol['start_date']} -> wording {version}")
             extra_sources.append("database: policies")
-    elif re.search(r"\b(start|starts|started|starting|commenc\w*|incepted)\b", ql) and (r.entities["dates"] or r.entities["today"]):
+    elif re.search(r"\b(start|starts|started|starting|commenc\w*|incepted|began|begins|beginning|issued|taken out|bought)\b", ql) and (r.entities["dates"] or r.entities["today"]):
         start = r.entities["dates"][0] if r.entities["dates"] else TODAY
         try:
             version = resolve_policy_version(start)
@@ -184,14 +184,14 @@ UNREADABLE_HINT = re.compile(r"\b(fax|recording|recorded|call|letter|scan|note|c
 def _relevant_date(q: str, r: Route):
     """Date the rule must be in force on: a stated policy start or date in the question, else today."""
     ql = q.lower()
-    if r.entities["dates"] and re.search(r"\b(start|starts|started|starting|on or after|from|on)\b", ql):
+    if r.entities["dates"] and re.search(r"\b(start|starts|started|starting|began|begins|on or after|from|on)\b", ql):
         return r.entities["dates"][0]
     return None
 
 
 def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
     filters, extra = _doc_filters(q, ctx, r, trace)
-    ev = evidence(q, ctx, filters, k=6, as_of=_relevant_date(q, r))
+    ev = evidence(q, ctx, filters, k=6, as_of=_relevant_date(q, r), claim_no=trace.get("memory_claim"))
     # Wording/add-on clauses lead the material (manual 2.1: the wording prevails).
     gov = evidence(q, ctx, {**filters, "doc_types": ["wording", "addon_wording"]}, k=2)
     chunks = [AppChunk.from_rag(x.chunk) for x in gov.chunks[:2]]
@@ -237,6 +237,7 @@ def answer(question: str, user_id: str, role: str, conversation_id: str | None) 
         r = route(question, memory_claim=mem.claim if mem else None)
         trace.update(route=r.name, reason=r.reason, via=r.via)
         claim_no = _claim_for(r, mem)
+        trace["memory_claim"] = mem.claim if mem else None
         if SIU.search(question) and not ctx.is_manager:
             resp = decline("siu_restricted")
         elif r.name == "decline":
