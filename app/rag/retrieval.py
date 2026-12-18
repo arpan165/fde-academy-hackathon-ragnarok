@@ -201,6 +201,9 @@ def allowed(c: Chunk, q: RetrievalQuery) -> tuple[bool, str]:
     m = c.metadata
     if m.access_class == "siu_restricted" and q.user_role != "claims_manager" and not q.include_restricted:
         return False, "siu_restricted"
+    if q.user_role == "customer" and m.document_role in ("approval_email", "transcript", "it_ticket", "siu_report",
+                                                          "garage_audit"):
+        return False, "internal record"
     if q.user_role == "customer" and m.document_role in RECORD_ROLES:
         if not m.claim_no or m.claim_no not in q.own_claim_ids:
             return False, "record of another customer"
@@ -348,6 +351,18 @@ class HybridRetriever:
         unavailable = [h.chunk for h in hits[:k + 2] if h.chunk.metadata.status == "unavailable"]
         hit_rank = {h.chunk.chunk_id: i for i, h in enumerate(hits)}
         evidence, trace, unav2 = resolve(primary, ctx, self.graph)
+        # sibling pull: a short document (circular, memo, addendum, letter) comes in whole, e.g. an addendum whose
+        # rate table was OCR'd from an image into a different chunk than the paragraph that matched
+        by_file: dict[str, list[Chunk]] = {}
+        for c in self.chunks:
+            by_file.setdefault(c.metadata.source_file, []).append(c)
+        for c in list(evidence):
+            sib = by_file.get(c.metadata.source_file, [])
+            if 1 < len(sib) <= 6 and c.metadata.document_role in ("rate_card", "customer_letter", "field_note",
+                                                                   "customer_chat"):
+                for s in sib:
+                    if s not in evidence and allowed(s, query)[0] and len(evidence) < k + 6:
+                        evidence.append(s)
         # parent pull: a table row brings its table heading section along
         for c in list(evidence):
             if c.metadata.parent_id and c.metadata.parent_id in self.graph.by_id:
@@ -356,7 +371,7 @@ class HybridRetriever:
                     evidence.append(p)
         by_id = {h.chunk.chunk_id: h for h in hits}
         results = [by_id.get(c.chunk_id) or RetrievalResult(chunk=c, score=0.0, reason="resolver") for c in evidence]
-        results = [replace(r, chunk=mask_for_role(r.chunk, query.user_role)) for r in results[: k + 4]]
+        results = [replace(r, chunk=mask_for_role(r.chunk, query.user_role)) for r in results[: k + 6]]
         unav = {c.chunk_id: c for c in unavailable + unav2}
         return EvidenceSet(
             chunks=results,
@@ -414,9 +429,16 @@ def get_hybrid(data_dir: Path | None = None) -> HybridRetriever:
             build_index(data_dir)
         chunks = [Chunk.from_dict(json.loads(l)) for l in (INDEX_DIR / "chunks.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
         dense = None
-        if os.environ.get("RAG_DENSE", "1") != "0" and json.loads(man.read_text()).get("dense"):
+        if os.environ.get("RAG_DENSE", "1") != "0":
             dense = DenseIndex(INDEX_DIR / "qdrant")
-            dense.load()
+            meta = json.loads(man.read_text())
+            if not (meta.get("dense") and dense.load()):
+                # a failed dense build (e.g. the store was locked) must not stick: rebuild it now
+                if dense.client:
+                    dense.client.close()
+                if dense.build(chunks):
+                    meta["dense"] = True
+                    man.write_text(json.dumps(meta))
         r = HybridRetriever(chunks, dense=dense)
         # SIU: decrypt at runtime only when the password is configured; replaces its 'unavailable' placeholder.
         if os.environ.get("SIU_PDF_PASSWORD"):

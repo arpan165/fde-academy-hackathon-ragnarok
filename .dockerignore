@@ -9,3 +9,5 @@ fde
 .cache
 answers.jsonl
 .pytest_cache
+index
+derived/*.tmp

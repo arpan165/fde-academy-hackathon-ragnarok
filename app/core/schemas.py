@@ -1,17 +1,18 @@
-"""The /ask contract from hackathon/API.md. Missing or mistyped fields give 422; role is checked in code."""
+"""The /ask contract from hackathon/API.md. A missing question or wrong types give 422; a missing user, id or role
+is a 401 and an unknown role a 403, decided by app/security/identity.py."""
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 
 class User(BaseModel):
-    id: str = Field(min_length=1)
-    role: str
+    id: str | None = None
+    role: str | None = None
 
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1)
-    user: User
+    user: User | None = None
     conversation_id: str | None = None
 
 

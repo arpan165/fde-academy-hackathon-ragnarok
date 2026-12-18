@@ -4,7 +4,7 @@ from app.core.auth import build_context
 from app.core.guard import finalize, mask
 
 EXEC = build_context("ST-003", "claims_executive")
-MGR = build_context("ST-030", "claims_manager")
+MGR = build_context("ST-031", "claims_manager")
 CUST = build_context("CU-11738", "customer")
 
 

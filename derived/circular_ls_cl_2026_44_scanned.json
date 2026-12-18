@@ -12,8 +12,12 @@
    "confidence": 92.9,
    "confidence_label": "high",
    "words": 169,
-   "text": "Claims Department\nCorporate Office, Pune\nLaneSure General Insurance Limited\nCircular LS/CL/2026/44\nDate: 11 December 2026\nTo: Claims staff in Region West-3\nSubject: Approval authority for flood claims in Region West-3\n1. This circular applies to own-damage claims caused by heavy rainfall or flooding, intimated on or after 1 December 2026 and\nbefore 31 January’ 2027, and handled by Region West-3 desks in Pune, Kolhapur and Satara.\n2. For these claims, a Claims Executive approves a payable amount up to 2 1,00,000. A payable amount above % 1,00,000 and up\nto %5,00,000 is approved by a Claims Manager.\n3. The authority of the Head of Claims, and the rule that every constructive total loss goes to the Head of Claims, are\nunchanged.\n4. This circular applies to every approval made on or after its date, including claims intimated before it was issued.\nHead of Claims\nLaneSure General Insurance Limited\nFictional document created for the RAGnardk hackathon. LaneSure General Insurance is not 4 real company.\nR. Kulkarnr\nHEAD OF CLAIMS\nLaneSure"
+   "text": "Claims Department\nCorporate Office, Pune\nLaneSure General Insurance Limited\nCircular LS/CL/2026/44\nDate: 11 December 2026\nTo: Claims staff in Region West-3\nSubject: Approval authority for flood claims in Region West-3\n1. This circular applies to own-damage claims caused by heavy rainfall or flooding, intimated on or after 1 December 2026 and\nbefore 31 January’ 2027, and handled by Region West-3 desks in Pune, Kolhapur and Satara.\n2. For these claims, a Claims Executive approves a payable amount up to ₹1,00,000. A payable amount above ₹1,00,000 and up\nto ₹5,00,000 is approved by a Claims Manager.\n3. The authority of the Head of Claims, and the rule that every constructive total loss goes to the Head of Claims, are\nunchanged.\n4. This circular applies to every approval made on or after its date, including claims intimated before it was issued.\nHead of Claims\nLaneSure General Insurance Limited\nFictional document created for the RAGnardk hackathon. LaneSure General Insurance is not 4 real company.\nR. Kulkarnr\nHEAD OF CLAIMS\nLaneSure",
+   "normalised": [
+    "2 misread rupee sign(s) normalised",
+    "1 misread rupee sign(s) normalised"
+   ]
   }
  ],
- "created": "2026-12-19T02:56:43"
+ "created": "2026-12-19T03:52:16"
 }

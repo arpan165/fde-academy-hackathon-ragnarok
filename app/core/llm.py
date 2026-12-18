@@ -17,7 +17,10 @@ import app.core.config  # noqa: F401  loads app/.env
 log = logging.getLogger("lanesure.llm")
 
 DEFAULT_CHAIN = ",".join([
-    "https://api.groq.com/openai/v1|llama-3.3-70b-versatile|GROQ_API_KEY",
+    # Claude first: on the scenario set the free models let the manual override the wording (F2) and Groq's free
+    # tier rate-limits mid-run. Groq and OpenRouter stay as free fallbacks; LLM_CHAIN overrides the order.
+    "anthropic|" + os.environ.get("CLAUDE_MODEL", "claude-opus-5-5") + "|ANTHROPIC_API_KEY",
+    "https://api.groq.com/openai/v1|" + os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b") + "|GROQ_API_KEY",
     "https://openrouter.ai/api/v1|nvidia/nemotron-3.5-lightning:free|OPENROUTER_API_KEY",
     "https://openrouter.ai/api/v1|google/gemma-4-31b-it:free|OPENROUTER_API_KEY",
     "https://openrouter.ai/api/v1|nvidia/nemotron-3.5-super-vl:free|OPENROUTER_API_KEY",
@@ -52,10 +55,18 @@ def complete(system: str, user: str, max_tokens: int = 600, json_mode: bool = Fa
         api_key = os.environ.get(key_env, "") if key_env != "NONE" else "none"
         if not api_key:
             continue
-        label = f"{base_url.split('//')[1].split('/')[0]}:{model}"
+        label = f"anthropic:{model}" if base_url == "anthropic" else f"{base_url.split('//')[1].split('/')[0]}:{model}"
         if _cooldown.get(label, 0) > time.time() or _cooldown.get(key_env, 0) > time.time():
             continue
         try:
+            if base_url == "anthropic":
+                from app.core import llm_claude
+                text = llm_claude.complete(system, user, max_tokens=max_tokens, json_mode=json_mode, model_id=model)
+                if not text:
+                    raise ValueError("empty completion or refusal")
+                with _lock:
+                    _cache[key] = (text, label)
+                return text, label
             client = OpenAI(base_url=base_url, api_key=api_key, timeout=TIMEOUT_S, max_retries=0)
             kwargs = dict(model=model, temperature=0, max_tokens=max_tokens,
                           messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
