@@ -1,6 +1,10 @@
 fastapi
 uvicorn
+pydantic
 pypdf
+cryptography
+python-docx
+openpyxl
 rank-bm25
 openai
 openpyxl

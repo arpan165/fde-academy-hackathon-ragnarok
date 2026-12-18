@@ -5,3 +5,7 @@ venv
 .venv
 screenshots
 hackathon
+fde
+.cache
+answers.jsonl
+.pytest_cache
