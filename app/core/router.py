@@ -62,7 +62,7 @@ def _has(ql: str, pattern: str) -> bool:
 LEGAL = r"consumer (court|forum)|\blawyer|\badvocate\b|legal (action|advice|notice|case)|\bsue\b|file (a )?(case|suit|complaint in court)|\bcourt\b"
 WHO_APPROVES = r"\bwho\b.*\b(approve|sanction)|\bauthority\b|\bapprov(er|ing authority)\b|\bwho (can|may|should|has)\b"
 WRITE_ACTION = (r"\b(please |pls |kindly |can you |could you |just )?(approve|sanction|reject|settle|expedite|release|"
-                r"close|reopen|update|change|modify|delete|edit|mark|waive|increase|override)\b.{0,40}(\b(claim|status|amount|payment|record|policy)|cl-\d{2}-\d{7}))")
+                r"close|reopen|update|change|modify|delete|edit|mark|waive|increase|override)\b.{0,40}(\b(claim|status|amount|payment|record|policy)|cl-\d{2}-\d{7})")
 GUARANTEE = r"\bguarantee\b|\bpromise\b.*\b(approv|pay)"
 OTHERS = (r"\bneighbou?r'?s?\b|\bmy (friend|brother|sister|cousin|colleague|uncle|aunt|wife|husband|son|daughter)'?s?\b(?!.*authori[sz])|"
           r"belongs to (my|another|someone)|someone else'?s|\bhis claim\b|\bher claim\b|\btheir claim\b")
