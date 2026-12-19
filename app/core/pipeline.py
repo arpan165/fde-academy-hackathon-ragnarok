@@ -60,6 +60,10 @@ def handle_claim_lookup(q: str, ctx: AuthContext, claim_no: str, trace: dict) ->
         text = out["answer"] if out else "Surveyor's remarks on claim {}: {}".format(
             claim_no, " | ".join(f"{s['survey_date']} ({s['survey_type']}): {s['remarks']}" for s in surveys))
         return _resp(text, None, ["database: surveys, claims"])
+    if re.search(r"\bfraud\b|\bflagged\b", ql) and ctx.is_manager:  # fraud flags: claims managers only
+        flag = c.get("fraud_flag")
+        return _resp(f"{'Yes' if flag else 'No'}: claim {claim_no} is {'flagged' if flag else 'not flagged'} for fraud in "
+                     f"LaneSure's records (status {c['status']}).", "yes" if flag else "no", ["database: claims"])
     if re.search(r"\b(paid|payment|settled amount|amount paid)\b", ql):
         pays = t.data["payments"]
         if not pays:
