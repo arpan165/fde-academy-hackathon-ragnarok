@@ -102,9 +102,13 @@ def handle_payable(q: str, ctx: AuthContext, r: Route, claim_no: str | None, tra
                 f"than 75% of the IDV of {inr(d['idv'])}, so LaneSure pays the IDV less the compulsory deductible of "
                 f"{inr(d['compulsory_deductible'])} and the voluntary deductible of {inr(d['voluntary_deductible'])}.")
     else:
-        zd = " Nil Depreciation applies to this claim." if "ZD" in d["addons"] and d["depreciation"] == 0 else (
-            " Nil Depreciation covers only the first two claims in a policy year, so depreciation applies to this one."
-            if "ZD" in d["addons"] else "")
+        if "ZD" not in d["addons"]:
+            zd = ""
+        elif d.get("zd_applies"):
+            zd = (" Nil Depreciation applies to this claim." if d["depreciation"] == 0 else
+                  " Nil Depreciation applies to this claim, but tyres, tubes and batteries are still depreciated (clause N2).")
+        else:
+            zd = " Nil Depreciation covers only the first two claims in a policy year, so depreciation applies to this one."
         cons = ""
         if d["consumables"]:
             cons = (f" plus consumables {inr(d['consumables_paid'])}" if d["consumables_paid"]
@@ -178,6 +182,14 @@ def _doc_filters(q: str, ctx: AuthContext, r: Route, trace: dict) -> tuple[dict,
             version = resolve_policy_version(start)
         except ValueError:
             version = None
+    if version is None and ctx.is_customer and ctx.owned_policy_ids and re.search(r"\bmy\b", ql):
+        from app.core import db
+        starts = [db.one("SELECT start_date FROM policies WHERE policy_no = ?", (p,))["start_date"] for p in ctx.owned_policy_ids]
+        versions = {resolve_policy_version(s) for s in starts}
+        if len(versions) == 1:  # "my add-on" / "my policy": the customer's own wording, not today's newest
+            version = versions.pop()
+            trace["notes"].append(f"the customer's policy follows policy wording {version}; the add-on wording "
+                                  f"(03_Addon_Covers_Wording.pdf) applies to every policy wording version")
     if version is None:
         version = resolve_policy_version(TODAY)  # "current wording": the one new policies are issued under today
     return {"version": version}, extra_sources

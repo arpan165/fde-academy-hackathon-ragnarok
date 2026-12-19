@@ -138,7 +138,9 @@ def route_rules(q: str, ents: dict, has_memory_claim: bool) -> Route | None:
         return Route("doc_question", "followup_rule", ents)  # "Does it need a physical survey?" asks about a rule
     if has_memory_claim and _has(ql, r"\b(that|this|the same|it)\b.*\b(claim|one|status|it)\b|^(and|what about|how about)\b"):
         return Route("claim_lookup", "followup", ents)
-    if _has(ql, r"\b(how many|count|number of|list (all )?(the )?)\b.{0,30}\bclaims\b") or (
+    if _has(ql, r"\b(add-?on|nil dep|zero dep|cover|covers|policy year|clause|wording|deductible|allowed|limit)\b"):
+        pass  # "how many claims a year does my add-on cover?" asks a rule, not a count
+    elif _has(ql, r"\b(how many|count|number of|list (all )?(the )?)\b.{0,30}\bclaims\b") or (
             ents["statuses"] and _has(ql, r"\bhow many\b|\bcount\b|\blist\b")):
         return Route("aggregate_query", "count_or_list", ents)
     if _has(ql, r"\b(depreciation|deductible|wording|clause|add-?on|nil dep|zero dep|consumable|engine protect|"
