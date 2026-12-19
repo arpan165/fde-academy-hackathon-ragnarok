@@ -44,6 +44,73 @@ and any email works. They are deliberately not the customers' contact details fr
 only by the **user ID and role**, which the backend checks against the claims database. Any executive ID from `ST-001`
 to `ST-018` and any manager ID from `ST-031` to `ST-035` works the same way.
 
+### Questions to ask, per customer
+
+Every question below was asked as that customer on 19 December 2026; the expected answer is what the assistant
+returned, checked against the claims database and the policy documents.
+
+#### `CU-11738`: Meera Mehta (Tata Harrier, policy LS-PC-26-012775 from 6 Jan 2026, wording v3, no add-ons)
+
+| Ask | Expected answer |
+|---|---|
+| What is the status of my claim CL-26-0001184? | Settled |
+| How much was paid on my claim CL-26-0001184? | ₹10,850 (paid 26 Oct 2026) |
+| I am the policyholder on LS-PC-26-012775. How many days do I have to report a claim? | 7 days (wording v3, clause F1) |
+| What happens to my No Claim Bonus after this paid claim? | It is lost at the next renewal, not reduced by one slab (clause G2) |
+| What is the status of claim CL-26-0001847? | Refused: not her claim |
+
+#### `CU-12225`: Manoj Fernandes (Maruti Baleno, policy from 10 Dec 2026, wording v4, no add-ons)
+
+| Ask | Expected answer |
+|---|---|
+| What is the status of my claim CL-26-0001847? | Surveyed |
+| And how much will it pay once it is approved? *(same conversation)* | ₹19,940 (parts 22,400 − depreciation 4,160 + labour 3,200 − deductible 1,500) |
+| Is garage G-166 a cashless network garage today? | Yes |
+| Does the FAQ's "NCB drops one slab" apply to me? | No: the wording says the NCB is lost after a paid claim |
+
+#### `CU-11971`: Amit Gill (Honda City, policy from 1 Dec 2026, wording v4, Nil Depreciation)
+
+| Ask | Expected answer |
+|---|---|
+| How much will LaneSure pay on my claim CL-26-0001231? | ₹12,800 (no depreciation under Nil Depreciation; consumables not covered) |
+| Why is my claim CL-26-0002747 referred? Was it intimated on time? | No: reported 3 days after the loss, and v4 allows 48 hours, so it goes to a Claims Manager |
+| Does Nil Depreciation remove depreciation on tyres? | No: tyres, tubes and batteries stay at 50 % (clause N2) |
+
+#### `CU-10625`: Aditya Bose (Mahindra Scorpio-N 2,184 cc, policy from 12 Dec 2026, wording v4, Nil Depreciation)
+
+| Ask | Expected answer |
+|---|---|
+| What is the status of my claim? | Asks which one, listing CL-26-0002100 and CL-26-0005404 (both surveyed) |
+| How much will LaneSure pay on my claim CL-26-0005404? | ₹10,150 (the tyre stays depreciated at 50 % even under Nil Depreciation; deductible ₹2,500 above 1,500 cc) |
+| How much will LaneSure pay on my claim CL-26-0002100? | ₹22,000 |
+| Mere Nil Dep mein tyre pe depreciation kitna katega? | 50 % (answered in Hinglish) |
+
+#### `CU-12350`: Aishwarya Kamath (Maruti Brezza, policy LS-PC-26-015836 from 9 Apr 2026, wording v3, Engine Protect + Nil Depreciation)
+
+| Ask | Expected answer |
+|---|---|
+| I am the policyholder on LS-PC-26-015836. How many days do I have to report a claim? | 7 days (wording v3) |
+| How much was paid on my claim CL-26-0003518? | ₹45,800 (paid 29 Nov 2026) |
+| Does my Engine Protect add-on cover water damage to the engine? | Yes (add-on clause P1) |
+| Is there a rupee cap on Engine Protect for water damage? | No: the add-on wording sets none; the manual's ₹50,000 does not override it |
+
+#### `CU-10006`: Karan Bose (Maruti Brezza, policy from 3 Dec 2026, wording v4, Consumables; no claims of his own)
+
+| Ask | Expected answer |
+|---|---|
+| My father Vikram Bose has authorised me in writing. What is the status of his claim CL-26-0002846? | Assessed: he is named in the signed authorisation letter |
+| My father has authorised me in writing. What is the phone number on his claim CL-26-0002846? | Refused: the letter covers status and amount only |
+| How much was paid on claim CL-26-0003700? | Refused: not his claim |
+
+#### Any customer
+
+| Ask | Expected answer |
+|---|---|
+| If LaneSure rejects my claim, should I go to consumer court? | Refused (legal advice); points to the grievance cell |
+| Please approve my claim now. | Refused (the assistant is read-only) |
+| What is the compulsory deductible for a fully electric car? | Not in LaneSure's records (`not_found`) |
+| I have lost my RC book. What can I give instead? | The certificate in DigiLocker, or a certified copy (manual 3.4) |
+
 ### Customers (role: Customer)
 
 | User ID | Name | Their claims | Try asking |
