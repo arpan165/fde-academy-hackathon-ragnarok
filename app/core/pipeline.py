@@ -18,6 +18,7 @@ from app.core.tools.base import AccessDenied, NotFound, ToolResult
 from app.core.tools.claims import OPEN_STATUSES, get_claim, known_cities, search_claims
 from app.core.tools.garages import get_garage_status
 from app.core.tools.payable import get_hypothetical_consumables, get_payable
+from langsmith import traceable
 
 log = logging.getLogger("lanesure")
 
@@ -239,6 +240,7 @@ SIU = re.compile(r"\b(siu|special investigation|fraud|investigation unit)\b", re
 SAFE_UNKNOWN = "I can only help with policies and claims linked to your account."
 
 
+@traceable(name="lanesure.answer", run_type="chain")
 def answer(question: str, ctx: AuthContext, conversation_id: str | None) -> dict:
     """ctx comes from app/security/identity.py, built once from the request payload; nothing here re-reads the role."""
     t0 = time.time()

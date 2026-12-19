@@ -11,6 +11,7 @@ import threading
 import time
 
 from openai import OpenAI
+from langsmith.wrappers import wrap_openai
 
 import app.core.config  # noqa: F401  loads app/.env
 
@@ -67,7 +68,7 @@ def complete(system: str, user: str, max_tokens: int = 600, json_mode: bool = Fa
                 with _lock:
                     _cache[key] = (text, label)
                 return text, label
-            client = OpenAI(base_url=base_url, api_key=api_key, timeout=TIMEOUT_S, max_retries=0)
+            client = wrap_openai(OpenAI(base_url=base_url, api_key=api_key, timeout=TIMEOUT_S, max_retries=0))
             kwargs = dict(model=model, temperature=0, max_tokens=max_tokens,
                           messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
             if json_mode:

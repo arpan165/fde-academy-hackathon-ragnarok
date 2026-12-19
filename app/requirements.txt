@@ -10,3 +10,4 @@ openai
 qdrant-client
 fastembed
 anthropic
+langsmith
