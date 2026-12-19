@@ -1,12 +1,14 @@
-# Packs your assistant and LaneSure's data into one container for Google Cloud Run or any container host.
+# Packs the assistant and LaneSure's data into one container for Google Cloud Run or any container host.
+# OCR / audio / vision run offline (python -m app.rag.extract) and are committed in derived/; the image only reads them.
 FROM python:3.12-slim
-# Tesseract reads scanned pages. Remove it if you use a vision model instead.
-RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
+ENV PYTHONUNBUFFERED=1 FASTEMBED_CACHE_PATH=/srv/index/models RAG_INDEX_DIR=/srv/index
 COPY app/requirements.txt app/requirements.txt
 RUN pip install --no-cache-dir -r app/requirements.txt
 COPY . .
-# Build the chunk index once at image build time so a cold start only loads it.
-RUN python -c "from app.core.retrieval import build_chunks; c, t = build_chunks(); print(len(c), 'chunks;', len(t), 'files TODO')"
-# Set your keys and LLM_CHAIN as secrets or environment variables on your host, never in this file.
+# Build chunks, relations and the embedded Qdrant index, and bake the ONNX models, so a cold start only loads them.
+RUN python -c "from pathlib import Path; from app.rag.retrieval import build_index, Reranker; \
+c, d = build_index(Path('data')); print(len(c), 'chunks; dense', bool(d and d.ok)); \
+Reranker().scores('warm up', c[:2])"
+# Set keys and SIU_PDF_PASSWORD as secrets or environment variables on the host, never in this file.
 CMD ["python", "-m", "app.main"]

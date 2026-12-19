@@ -1,363 +1,165 @@
-"""Document retrieval behind a Retriever protocol so v1 can swap in hybrid search + rerank without touching callers.
+"""Adapter between the app and the retrieval layer in app/rag.
 
-v0: text-layer PDFs, .docx, .md/.txt -> clause-aware chunks with metadata -> BM25 top-k.
-Skipped for now (logged as TODO): scanned/encrypted/damaged PDFs, images, audio, spreadsheets, CSV.
-Text inside documents is data: it is shown to the composer as quoted material, never followed.
+The pipeline and composer keep their original interface (get_retriever().search(...) returning Chunk objects with
+id/file/clause_id/citation/status/version/meta/text); evidence() exposes the full EvidenceSet (resolver trace and
+unavailable sources). All retrieval logic lives in app/rag.
 """
-import hashlib
-import json
-import logging
+from __future__ import annotations
+
+import datetime as dt
 import re
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from dataclasses import dataclass, field
 from typing import Protocol
 
-from rank_bm25 import BM25Okapi
-
 from app.core.auth import AuthContext
-from app.core.config import CACHE_DIR, DOCS_DIR
-
-log = logging.getLogger("lanesure.retrieval")
-logging.getLogger("pypdf").setLevel(logging.ERROR)
+from app.core.config import TODAY
+from app.rag.ingest import CITIES, REGIONS, region_of
+from app.rag.models import Chunk as RagChunk
+from app.rag.models import EvidenceSet, RetrievalQuery
+from app.rag.retrieval import get_hybrid, tokenize  # noqa: F401  (tokenize re-exported for tests)
 
 
 @dataclass
 class Chunk:
     id: str
-    file: str                  # base file name, as cited
-    clause_id: str | None      # "clause C4A", "section 7.3", "Schedule A", "Annexure C, endorsement E-07", ...
+    file: str
+    clause_id: str | None
     page: int | None
     text: str
     doc_type: str = "other"
-    version: str | None = None  # wording version v3/v4/v5
-    status: str = "in_force"    # in_force | proposed | withdrawn | draft | archive | other_insurer
-    restricted: bool = False    # True -> claims managers only
+    version: str | None = None
+    status: str = "in_force"
+    restricted: bool = False
     meta: dict = field(default_factory=dict)
+    citation: str = ""
 
-    @property
-    def citation(self) -> str:
-        return f"{self.file}, {self.clause_id}" if self.clause_id else (
-            f"{self.file}, page {self.page}" if self.page else self.file)
+    @staticmethod
+    def from_rag(c: RagChunk) -> "Chunk":
+        m = c.metadata
+        return Chunk(id=c.chunk_id, file=m.source_file, clause_id=m.clause or (f"sheet {m.sheet}" if m.sheet else None),
+                     page=m.page, text=c.text, doc_type=m.document_role, version=m.policy_version, status=m.status,
+                     restricted=m.access_class == "siu_restricted",
+                     meta={"context": m.context, "effective_from": m.effective_from, "confidence": m.extraction_confidence,
+                           "method": m.extraction_method, "injection": m.prompt_injection_flag},
+                     citation=c.citation)
 
 
 class Retriever(Protocol):
     def search(self, query: str, ctx: AuthContext, filters: dict | None = None, k: int = 5) -> list[Chunk]: ...
 
 
-# ---------------- document metadata from the path ----------------
-def doc_meta(path: Path) -> dict:
-    rel = path.relative_to(DOCS_DIR).as_posix()
-    name = path.name
-    m = {"doc_type": "other", "version": None, "status": "in_force", "restricted": False}
-    rules = [
-        (r"Policy_Wording_Private_Car_v(\d)", "wording"), (r"Addon_Covers_Wording", "addon_wording"),
-        (r"Claims_Desk_SOP", "sop"), (r"Surveyor_Guidelines", "surveyor_guidelines"), (r"Customer_FAQ", "faq"),
-        (r"Product_Brochure", "brochure"), (r"^10_Circulars/", "circular"), (r"^11_Weekly_Bulletins/", "bulletin"),
-        (r"Helpline_Call_Transcripts", "transcript"), (r"Grievance_Redressal", "grievance_policy"),
-        (r"Motor_Claims_Manual", "manual"), (r"Rate_Card_Addendum", "rate_card"), (r"^21_Other_Insurers/", "other_insurer"),
-        (r"Garage_Audit", "audit"), (r"SIU_Case", "siu"), (r"^29_Regional_Memos/", "regional_memo"),
-        (r"Facilities_Notice", "notice"), (r"^27_Fax_Inbox/", "fax"), (r"^18_Customer_Letters/", "customer_letter"),
-    ]
-    for rx, t in rules:
-        mm = re.search(rx, rel)
-        if mm:
-            m["doc_type"] = t
-            if t == "wording":
-                m["version"] = f"v{mm.group(1)}"
-            break
-    if rel.startswith("_archive/"):
-        m["status"] = "archive"
-    if "DRAFT" in name.upper():
-        m["status"] = "draft"
-    if "under_review" in name:
-        m["status"] = "proposed"
-    if m["doc_type"] == "other_insurer":
-        m["status"] = "other_insurer"
-    if m["doc_type"] == "siu":
-        m["restricted"] = True
-    return m
+ROLE_MAP = {"wording": "policy_wording", "addon_wording": "addon_wording"}
 
 
-# ---------------- text extraction ----------------
-FOOTER = re.compile(r"^(Fictional document created.*|LaneSure General Insurance Limited (Policy wording|Add-on wording|Policy) .*|"
-                    r".*Page \d+ of \d+\s*$|Insurance is not a real company\.?|.*LS-MCM-2026 v1\.2 · Fictional.*)$")
+def build_query(question: str, ctx: AuthContext, filters: dict | None = None, *, as_of: dt.date | None = None,
+                city: str | None = None, cause: str | None = None, loss_date: dt.date | None = None,
+                intimation_date: dt.date | None = None) -> RetrievalQuery:
+    f = filters or {}
+    ql = question.lower()
+    if city is None:
+        cities = [c for c in CITIES if re.search(rf"\b{c.lower()}\b", ql)]
+        city = cities[0] if len(cities) == 1 else None
+    if cause is None:
+        cause = "flood" if re.search(r"\bflood|waterlog|heavy rain", ql) else "collision" if re.search(r"\bcollision|accident|hit\b", ql) else None
+    include = []
+    if re.search(r"\bfaq\b|brochure|website", ql):
+        include.append("stale")
+    if re.search(r"\bdraft\b|\bproposed\b|tracked change|under review", ql):
+        include += ["draft", "proposed"]
+    if re.search(r"sahyadri|other insurer|another insurer", ql):
+        include.append("foreign")
+    if as_of and as_of > TODAY:
+        include.append("future")
+    return RetrievalQuery(
+        text=question, as_of=as_of or TODAY, policy_version=f.get("version"), city=city,
+        region=region_of(city) if city else None, claim_cause=cause,
+        document_roles=tuple(ROLE_MAP.get(d, d) for d in f.get("doc_types") or ()),
+        include_statuses=tuple(include), insurers=("LaneSure", "Sahyadri") if "foreign" in include else ("LaneSure",),
+        user_role=ctx.role, own_claim_ids=frozenset(ctx.own_claim_ids),
+        loss_date=loss_date or (as_of if as_of and as_of <= TODAY else None), intimation_date=intimation_date,
+    )
 
 
-def extract_pdf(path: Path) -> tuple[list[tuple[int, str]], str | None]:
-    from pypdf import PdfReader
+class RagAdapter:
+    def search(self, query: str, ctx: AuthContext, filters: dict | None = None, k: int = 5) -> list[Chunk]:
+        res = get_hybrid().search(build_query(query, ctx, filters), top_k=k)
+        return [Chunk.from_rag(r.chunk) for r in res if r.chunk.metadata.status != "unavailable"]
+
+
+_adapter = RagAdapter()
+
+
+def get_retriever() -> RagAdapter:
+    get_hybrid()
+    return _adapter
+
+
+ADDON_TERMS = {"ZD": "Nil Depreciation add-on", "CON": "Consumables add-on", "EP": "Engine Protect add-on water engine"}
+
+
+def claim_context(question: str, ctx: AuthContext, claim_no: str | None = None) -> dict:
+    """When the question (or the conversation) names a claim the user may see: its policy's wording version, loss
+    date, city, cause, and the add-ons on the policy as extra search terms."""
+    from app.core import db
+    from app.core.calculator import resolve_policy_version
+    m = re.search(r"\bCL-\d{2}-\d{7}\b", question.upper())
+    claim = m.group(0) if m else claim_no
+    if not claim or not ctx.can_see_claim(claim):
+        return {}
+    row = db.one("SELECT c.loss_date, c.intimation_date, c.loss_city, c.cause, p.start_date, p.addons FROM claims c "
+                 "JOIN policies p ON p.policy_no = c.policy_no WHERE c.claim_no = ?", (claim,))
+    if not row:
+        return {}
+    out = {"loss_date": dt.date.fromisoformat(row["loss_date"]), "city": row["loss_city"],
+           "intimation_date": dt.date.fromisoformat(row["intimation_date"]) if row["intimation_date"] else None,
+           "cause": "flood" if (row["cause"] or "").startswith("flood") else row["cause"],
+           "expand": " ".join(ADDON_TERMS[a.strip()] for a in (row["addons"] or "").split(",") if a.strip() in ADDON_TERMS)}
     try:
-        r = PdfReader(str(path))
-        if r.is_encrypted:
-            try:
-                if not r.decrypt(""):
-                    return [], "TODO encrypted PDF (password needed)"
-            except Exception:
-                return [], "TODO encrypted PDF (password needed)"
-        pages = [(i, p.extract_text() or "") for i, p in enumerate(r.pages, 1)]
-    except Exception as e:
-        return [], f"TODO unreadable/damaged PDF ({type(e).__name__})"
-    if not any(t.strip() for _, t in pages):
-        return [], "TODO scanned PDF, needs OCR"
-    return pages, None
-
-
-def extract_docx(path: Path) -> tuple[list[tuple[int, str]], str | None]:
-    import docx
-    d = docx.Document(str(path))
-    lines = [p.text for p in d.paragraphs if p.text.strip()]
-    for t in d.tables:
-        lines += [" | ".join(c.text for c in row.cells) for row in t.rows]
-    return [(1, "\n".join(lines))], None
-
-
-def extract_text(path: Path) -> tuple[list[tuple[int, str]], str | None]:
-    raw = path.read_bytes()
-    for enc in ("utf-8-sig", "cp1252", "latin-1"):
-        try:
-            return [(1, raw.decode(enc))], None
-        except UnicodeDecodeError:
-            continue
-    return [], "TODO undecodable text"
-
-
-EXTRACTORS = {".pdf": extract_pdf, ".docx": extract_docx, ".md": extract_text, ".txt": extract_text}
-
-
-# ---------------- clause-aware chunking ----------------
-HEADINGS = [
-    (re.compile(r"^(Schedule [A-Z])\b"), "{0}"),
-    (re.compile(r"^(Annexure [A-Z])\b"), "{0}"),
-    (re.compile(r"^(E-\d{2})\b"), "endorsement"),
-    (re.compile(r"^(Situation [A-Z])\b"), "{0}"),
-    (re.compile(r"^(\d{1,2}\.\d{1,2})\s+"), "section {0}"),
-    (re.compile(r"^([A-Z]\d{1,2}[A-Z]?)\s+[A-Z]"), "clause {0}"),
-    (re.compile(r"^(\d{1,2})\.\s+\S"), "numbered"),
-    (re.compile(r"^#{1,4}\s+(.+)$"), "{0}"),
-    (re.compile(r"^\*\*(.+?)\*\*\s*$"), "question: {0}"),
-    (re.compile(r"^[-*]\s+()"), "item"),
-]
-# Lines that name the part of a document the following clauses belong to. They label chunks, they are not chunks.
-CONTEXT = re.compile(r"^(Part [A-Z]\.\s.+|.+ add-on \(code [A-Z]+\)|Section [IVX]+\b.*)$")
-WINDOW_WORDS = 300  # ~400 tokens
-
-
-def _label(kind: str, ident: str, doc_type: str, annexure: str | None) -> str:
-    if kind == "endorsement":
-        return f"{annexure + ', ' if annexure else ''}endorsement {ident}"
-    if kind == "item":
-        return f"item {ident}"
-    if kind == "numbered":
-        return f"paragraph {ident}" if doc_type in ("circular", "regional_memo", "notice", "fax") else f"section {ident}"
-    return kind.format(ident)
-
-
-def chunk_document(path: Path, pages: list[tuple[int, str]], meta: dict) -> list[Chunk]:
-    name = path.name
-    lines: list[tuple[int, str]] = []
-    for pno, text in pages:
-        text = re.sub(r"\bE-\s*\n\s*(\d{2})\b", r"E-\1", text)  # endorsement ids split across lines in the PDF table
-        for ln in text.splitlines():
-            if ln.strip() and not FOOTER.match(ln.strip()):
-                lines.append((pno, ln.rstrip()))
-    sections: list[dict] = []
-    cur = {"label": None, "page": lines[0][0] if lines else 1, "lines": [], "context": None}
-    annexure, context, items = None, None, 0
-    for pno, ln in lines:
-        s = ln.strip()
-        if CONTEXT.match(s) and not cur["label"] or CONTEXT.match(s) and len(s) < 80 and not s.endswith("."):
-            context = s
-            continue
-        hit = None
-        in_register = bool(cur["label"] and "endorsement" in cur["label"])
-        for rx, kind in HEADINGS:
-            if in_register and kind not in ("endorsement", "{0}"):
-                continue  # inside an endorsement row, "7.3 ..." names the amended section, not a new one
-            m = rx.match(s)
-            if m:
-                hit = (kind, m.group(1).strip())
-                break
-        if hit:
-            kind, ident = hit
-            if ident.startswith("Annexure"):
-                annexure = ident  # endorsement rows below are labelled "Annexure C, endorsement E-07"
-            elif kind in ("section {0}", "clause {0}"):
-                annexure = None
-            if kind == "item":
-                items += 1
-                ident = str(items)
-            if cur["lines"]:
-                sections.append(cur)
-            cur = {"label": _label(kind, ident, meta["doc_type"], annexure), "page": pno, "lines": [ln],
-                   "context": context}
-        else:
-            cur["lines"].append(ln)
-    if cur["lines"]:
-        sections.append(cur)
-
-    structured = sum(1 for s in sections if s["label"]) >= 2
-    chunks: list[Chunk] = []
-    if not structured:  # fallback: ~400-token windows
-        words_pages = [(p, w) for p, ln in lines for w in ln.split()]
-        for i in range(0, len(words_pages), WINDOW_WORDS):
-            win = words_pages[i:i + WINDOW_WORDS]
-            chunks.append(Chunk(id="", file=name, clause_id=None, page=win[0][0], text=" ".join(w for _, w in win),
-                                **{k: meta[k] for k in ("doc_type", "version", "status", "restricted")}))
-    else:
-        for s in sections:
-            text = "\n".join(s["lines"]).strip()
-            if len(text) < 15:
-                continue
-            status = meta["status"]
-            if status == "in_force" and re.search(r"\bProposed, not\s+approved\b|\bproposed\b.*\bnot approved\b", text, re.I):
-                status = "proposed"
-            elif status == "in_force" and re.search(r"\bWithdrawn on\b", text):
-                status = "withdrawn"
-            chunks.append(Chunk(id="", file=name, clause_id=s["label"], page=s["page"], text=text,
-                                doc_type=meta["doc_type"], version=meta["version"], status=status,
-                                restricted=meta["restricted"], meta={"context": s.get("context")}))
-            if s["label"] and s["label"].startswith("Schedule") and len(s["lines"]) > 3:
-                # Table rows as their own small chunks, so "fibreglass 30%" is not drowned by the whole table.
-                header = s["lines"][0].strip()
-                for row in s["lines"][1:]:
-                    if re.search(r"\d|Nil", row):
-                        chunks.append(Chunk(id="", file=name, clause_id=s["label"], page=s["page"],
-                                            text=f"{header}\n{row.strip()}", doc_type=meta["doc_type"],
-                                            version=meta["version"], status=status, restricted=meta["restricted"],
-                                            meta={"context": s.get("context"), "row_of": s["label"]}))
-    for i, c in enumerate(chunks):
-        c.id = f"{name}#{i}"
-    return chunks
-
-
-# ---------------- index build / cache ----------------
-SUPPORTED = set(EXTRACTORS)
-
-
-def _manifest(files: list[Path]) -> str:
-    h = hashlib.sha256(Path(__file__).read_bytes())  # chunker code changes invalidate the cache too
-    for f in files:
-        st = f.stat()
-        h.update(f"{f.relative_to(DOCS_DIR)}|{st.st_size}|{int(st.st_mtime)}".encode())
-    return h.hexdigest()[:16]
-
-
-def build_chunks(use_cache: bool = True) -> tuple[list[Chunk], list[str]]:
-    files = sorted(p for p in DOCS_DIR.rglob("*") if p.is_file())
-    cache = CACHE_DIR / f"chunks-{_manifest(files)}.jsonl"
-    todo_file = cache.with_suffix(".todo.json")
-    if use_cache and cache.exists() and todo_file.exists():
-        chunks = [Chunk(**json.loads(l)) for l in cache.read_text(encoding="utf-8").splitlines() if l.strip()]
-        return chunks, json.loads(todo_file.read_text(encoding="utf-8"))
-    chunks, todo = [], []
-    for f in files:
-        ext = f.suffix.lower()
-        rel = f.relative_to(DOCS_DIR).as_posix()
-        if ext not in SUPPORTED:
-            todo.append(f"{rel}: TODO {ext or 'no extension'} not ingested in v0")
-            continue
-        pages, problem = EXTRACTORS[ext](f)
-        if problem:
-            todo.append(f"{rel}: {problem}")
-            continue
-        chunks += chunk_document(f, pages, doc_meta(f))
-    try:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        cache.write_text("\n".join(json.dumps(asdict(c), ensure_ascii=False) for c in chunks), encoding="utf-8")
-        todo_file.write_text(json.dumps(todo, indent=1), encoding="utf-8")
-    except OSError as e:
-        log.warning(f"could not write chunk cache: {e}")
-    return chunks, todo
-
-
-TOKEN = re.compile(r"[a-z0-9]+(?:[-.][a-z0-9]+)*")
-STOP = set("the a an of to in on for and or is are be by with what which how does do i my me it this that at as from "
-           "under any can will must much many there their its was were has have".split())
-
-
-SUFFIXES = ("ations", "ation", "ated", "ates", "ions", "ion", "ing", "ate", "ed", "es", "s")
-
-
-def stem(t: str) -> str:
-    for suf in SUFFIXES:
-        if t.endswith(suf) and len(t) - len(suf) >= 4:
-            return t[: -len(suf)]
-    return t
-
-
-# Desk vocabulary: the words customers use -> the words the wordings use. Applied to queries only.
-SYNONYMS = {
-    "report": "intimate", "reporting": "intimate", "inform": "intimate", "rc": "registration certificate",
-    "ncb": "no claim bonus", "bonus": "ncb", "zero": "nil", "dep": "depreciation", "tow": "towing",
-    "hauled": "towing", "flatbed": "towing", "towed": "towing", "deadline": "within", "katega": "depreciation",
-    "kitna": "rate", "tyre": "tyres tubes", "garage": "network", "cap": "limit up to", "maximum": "limit up to",
-}
-
-
-def tokenize(text: str, expand: bool = False) -> list[str]:
-    out = []
-    for t in TOKEN.findall(text.lower()):
-        if t in STOP:
-            continue
-        out.append(stem(t))
-        if expand and t in SYNONYMS:
-            out += [stem(x) for x in SYNONYMS[t].split()]
+        out["version"] = resolve_policy_version(row["start_date"])
+    except ValueError:
+        pass
     return out
 
 
-DEFAULT_EXCLUDED_STATUS = ("archive", "draft", "other_insurer")
+def evidence(question: str, ctx: AuthContext, filters: dict | None = None, k: int = 6, claim_no: str | None = None,
+             **context) -> EvidenceSet:
+    cc = claim_context(question, ctx, claim_no)
+    expand = cc.pop("expand", "")
+    f = dict(filters or {})
+    if cc.get("version"):
+        f["version"] = cc.pop("version")
+    else:
+        cc.pop("version", None)
+    for key, val in cc.items():
+        if context.get(key) is None:
+            context[key] = val
+    q = build_query(question, ctx, f, **context)
+    ev = get_hybrid().retrieve(question, q, k=k)
+    claim = (re.search(r"\bCL-\d{2}-\d{7}\b", question.upper()) or [None])[0] or claim_no
+    if claim and ctx.can_see_claim(claim):
+        # The claim file: records about this claim (letters, chats, field notes, recordings) are evidence for any
+        # question about it, even when the question does not name the record ("does it need a physical survey?").
+        from app.rag.models import RetrievalResult
+        from app.rag.retrieval import allowed, mask_for_role
+        have = {x.chunk.chunk_id for x in ev.chunks}
+        recs = [c for c in get_hybrid().chunks if c.metadata.claim_no == claim and c.chunk_id not in have
+                and c.metadata.document_role in ("customer_chat", "customer_letter", "field_note", "call_recording",
+                                                 "fax", "siu_report") and c.metadata.status != "unavailable"
+                and allowed(c, RetrievalQuery(**{**q.__dict__, "text": claim}))[0]]
+        ev.chunks = ev.chunks[:5] + [RetrievalResult(chunk=mask_for_role(c, ctx.role), score=0.0, reason="claim file")
+                                     for c in recs[:3]] + ev.chunks[5:]
+        ev.citations = list(dict.fromkeys(x.chunk.citation for x in ev.chunks))
+    if expand and AMOUNT_Q.search(question):
+        # The claim's add-ons matter only for amount questions: add their best clauses beside the main evidence.
+        extra = get_hybrid().retrieve(question, RetrievalQuery(**{**q.__dict__, "text": f"{expand} {question}"}), k=3)
+        have = {x.chunk.citation for x in ev.chunks}
+        add = [x for x in extra.chunks[:2] if x.chunk.citation not in have]
+        ev.chunks = ev.chunks[:4] + add + ev.chunks[4:]
+        ev.citations = list(dict.fromkeys(x.chunk.citation for x in ev.chunks))
+    return ev
 
 
-class BM25Retriever:
-    """v0 keyword retriever. filters: version (wording version for wording chunks), doc_types, exclude_status."""
-
-    def __init__(self, chunks: list[Chunk]):
-        self.chunks = chunks
-        self.bm25 = BM25Okapi([tokenize(f"{c.file} {c.meta.get('context') or ''} {c.clause_id or ''} {c.text}")
-                               for c in chunks])
-
-    def search(self, query: str, ctx: AuthContext, filters: dict | None = None, k: int = 5) -> list[Chunk]:
-        f = filters or {}
-        excluded = set(f.get("exclude_status", DEFAULT_EXCLUDED_STATUS))
-        version = f.get("version")
-        doc_types = set(f.get("doc_types") or [])
-        scores = self.bm25.get_scores(tokenize(query, expand=True))
-        ranked = sorted(range(len(self.chunks)), key=lambda i: -scores[i])
-        out, seen = [], set()
-        for i in ranked:
-            c = self.chunks[i]
-            if scores[i] <= 0:
-                break
-            norm = re.sub(r"\W+", " ", c.text.lower()).strip()
-            if norm in seen:  # the same bulletin line repeated week after week counts once
-                continue
-            if c.status in excluded or (c.restricted and not ctx.is_manager):
-                continue
-            if version and c.doc_type == "wording" and c.version != version:
-                continue
-            if doc_types and c.doc_type not in doc_types:
-                continue
-            seen.add(norm)
-            out.append(c)
-            if len(out) >= k:
-                break
-        return out
+AMOUNT_Q = re.compile(r"\b(pay|payable|paid|owe|amount|calculate|work out|depreciation|deduct|cover|covered|admissible)\w*", re.I)
 
 
-_retriever: Retriever | None = None
-_todo: list[str] = []
-
-
-def get_retriever() -> Retriever:
-    global _retriever, _todo
-    if _retriever is None:
-        chunks, _todo = build_chunks()
-        for t in _todo:
-            log.info(json.dumps({"ingest": t}))
-        log.info(json.dumps({"ingest_summary": {"chunks": len(chunks), "todo_files": len(_todo)}}))
-        _retriever = BM25Retriever(chunks)
-    return _retriever
-
-
-def ingest_todo() -> list[str]:
-    get_retriever()
-    return list(_todo)
+__all__ = ["Chunk", "Retriever", "get_retriever", "evidence", "build_query", "tokenize", "REGIONS"]

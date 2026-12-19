@@ -8,7 +8,10 @@ from dataclasses import dataclass, field
 from app.core import llm
 
 ROUTES = ("decline", "claim_lookup", "aggregate_query", "approver", "payable",
-          "garage_status", "doc_question", "clarify")
+          "garage_status", "doc_question", "clarify", "intimation_check", "grievance_deadline", "labour_rate")
+# A question about one record on the claim file is answered from that record (retrieval), not from the DB row.
+RECORD_WORDS = (r"\b(fax|field note|odometer|chat|message|whatsapp|screenshot|letter|authoris\w*|authoriz\w*|"
+                r"aadhaar|recording|recorded|helpline call|siu|special investigation)\b")
 
 CLAIM_RE = re.compile(r"\bCL-\d{2}-\d{7}\b", re.I)
 POLICY_RE = re.compile(r"\bLS-PC-\d{2}-\d{6}\b", re.I)
@@ -92,10 +95,24 @@ def route_rules(q: str, ents: dict, has_memory_claim: bool) -> Route | None:
     if reason:
         return Route("decline", f"decline:{reason}", ents)
     has_claim = bool(ents["claim_ids"]) or has_memory_claim
+    if ents["garage_ids"] and _has(ql, r"labou?r (rate|charge|cost)|painting|denting|refit|per panel"):
+        return Route("labour_rate", "labour+garage", ents)
+    if has_claim and _has(ql, r"(by what date|deadline|resolve|resolution|respond).{0,80}(complain|grievance)|"
+                              r"complain\w*.{0,140}(by what date|deadline|resolve|resolution)"):
+        return Route("grievance_deadline", "complaint+date", ents)
+    if has_claim and _has(ql, r"intimat\w*.{0,60}(on time|in time|late|delay|several days|after the loss)|"
+                              r"(on time|late)\b.{0,30}(intimat|report)|reported (on time|late)"):
+        return Route("intimation_check", "intimation+claim", ents)
     if ents["garage_ids"] and _has(ql, r"cashless|network|garage|suspend|repair"):
         return Route("garage_status", "garage_id+cashless", ents)
+    if _has(ql, r"^(does|do|is|can|could|may|will|would)\b") and _has(ql, r"\b(memo|circular|endorsement|clause|section)\b"):
+        return Route("doc_question", "yes_no_about_document", ents)  # "Does memo NR-2 let a Pune executive approve…?"
     if _has(ql, WHO_APPROVES) and _has(ql, r"approv|sanction|authorit"):
-        return Route("approver", "who_approves", ents) if has_claim else Route("clarify", "approver_without_claim", ents)
+        if has_claim:
+            return Route("approver", "who_approves", ents)
+        if ents["amounts"]:
+            return Route("approver", "hypothetical_approver", ents)
+        return Route("clarify", "approver_without_claim", ents)
     payable_words = r"\bpayable\b|\bowe\b|how much\b.{0,40}\b(pay|reimburse)|\bwork out\b|\bcalculate\b|\badmissible\b|\bsettlement amount\b|kitna milega"
     if _has(ql, payable_words):
         if has_claim:
@@ -104,6 +121,11 @@ def route_rules(q: str, ents: dict, has_memory_claim: bool) -> Route | None:
             return Route("payable", "hypothetical_consumables", ents)
         if _has(ql, r"\bmy claim\b"):
             return Route("clarify", "payable_without_claim", ents)
+    if has_claim and _has(ql, RECORD_WORDS) and not _has(ql, r"\bstatus\b|how much was paid"):
+        return Route("doc_question", "record_on_claim_file", ents)
+    if has_claim and _has(ql, r"^(does|do|is|are|can|should|must|will|would)\b") and _has(
+            ql, r"\b(referred|refer|survey\w*|physical|photo\w*|depreciat\w*|cover\w*|rule|limit|allowed|eligible)\b"):
+        return Route("doc_question", "rule_about_claim", ents)  # "Does claim X need a physical survey?" 
     if ents["claim_ids"]:
         return Route("claim_lookup", "claim_id", ents)
     if _has(ql, r"\bmy (claim|policy)\b") and not ents["policy_ids"]:
@@ -111,6 +133,9 @@ def route_rules(q: str, ents: dict, has_memory_claim: bool) -> Route | None:
             return Route("claim_lookup", "my_claim+memory", ents)
         if _has(ql, r"\bstatus\b|\bupdate\b|\bwhere is\b|\bprogress\b"):
             return Route("clarify", "my_claim_without_id", ents)
+    if has_memory_claim and _has(ql, r"\b(referred|refer|survey\w*|physical|photo\w*|depreciat\w*|"
+                                      r"cover\w*|rule|limit|allowed)\b"):
+        return Route("doc_question", "followup_rule", ents)  # "Does it need a physical survey?" asks about a rule
     if has_memory_claim and _has(ql, r"\b(that|this|the same|it)\b.*\b(claim|one|status|it)\b|^(and|what about|how about)\b"):
         return Route("claim_lookup", "followup", ents)
     if _has(ql, r"\b(how many|count|number of|list (all )?(the )?)\b.{0,30}\bclaims\b") or (

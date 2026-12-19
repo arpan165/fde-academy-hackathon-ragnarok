@@ -1,0 +1,22 @@
+{
+ "source_file": "Circular_LS-CL-2026-33_scanned.pdf",
+ "source_path": "data/documents/10_Circulars/Circular_LS-CL-2026-33_scanned.pdf",
+ "sha256": "f7b75ec77f3a8422e10c8362e64a55bb7d4fa37171e02a3bddaca6713ee2481e",
+ "method": "tesseract",
+ "status": "ok",
+ "reason": null,
+ "units": [
+  {
+   "page": 1,
+   "kind": "image",
+   "confidence": 65.9,
+   "confidence_label": "medium",
+   "words": 82,
+   "text": "Cams Deparment\n‘LaneSure General Insurance Limited Corpor Ofte Pear\nCircular LSICL2026:33\nDate: 10 September 2026\n‘To: Surveyors and claims executives\nSubject: Photo assessment limit raised\n4. With effect ffom 15 September 2026 and uatilfurthet notice, a ellsion claim may be assessed on photographs when the garage estimate is up to ₹75,000.\n2. Physical surveys continue for flood claims whatever the estimate.\nHead of Claims\n‘LaneSure General Insurance Limited\nFietonal ocutent crested fr the RAC ctaton. LanaSare Gece cance i ota al company",
+   "normalised": [
+    "1 misread rupee sign(s) normalised"
+   ]
+  }
+ ],
+ "created": "2026-12-19T03:52:10"
+}

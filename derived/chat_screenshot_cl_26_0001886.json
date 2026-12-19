@@ -1,0 +1,19 @@
+{
+ "source_file": "chat_screenshot_CL-26-0001886.png",
+ "source_path": "data/documents/28_Customer_Chats/chat_screenshot_CL-26-0001886.png",
+ "sha256": "95d4507cf29257fbeef3c82e1d8416733c7914272a373572a02a95bb7de48413",
+ "method": "tesseract",
+ "status": "ok",
+ "reason": null,
+ "units": [
+  {
+   "page": 1,
+   "kind": "image",
+   "confidence": 95.0,
+   "confidence_label": "high",
+   "words": 105,
+   "text": "LaneSure Claims Chat\nRajesh Chatterjee - +91 seers 41692\n16/12/2026\nGood morning. My Nexon MH12NB7746 was hit\nfrom behind by a tempo last night at around\n11:40 pm near Baner, Pune. Rear bumper and\ntail lamp are damaged. My claim number is CL-\n26-0001886.\n8:05 AM\nSorry to hear that, Mr Chatterjee. We have your\nclaim. A surveyor will be assigned shortly.\n8:12 AM\nThe garage says the estimate is about 40,000.\nCan it be done on photos? | need the car back\nby Friday.\n8:14 AM\nThe desk will confirm the survey type after\nchecking the rules. We will update you today.\n8:20 AM"
+  }
+ ],
+ "created": "2026-12-19T02:56:53"
+}

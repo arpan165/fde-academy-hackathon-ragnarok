@@ -1,0 +1,20 @@
+{
+ "source_file": "fax_2026-12-11_0937.pdf",
+ "source_path": "data/documents/27_Fax_Inbox/fax_2026-12-11_0937.pdf",
+ "sha256": "e38669cb5ace26690bd647305365c9c811225c11145eecb202486c3e4c1b0581",
+ "method": "tesseract",
+ "status": "unavailable",
+ "reason": "OCR confidence 24 over 203 words is too low to trust",
+ "units": [
+  {
+   "page": 1,
+   "kind": "page",
+   "confidence": 24.2,
+   "confidence_label": "low",
+   "words": 203,
+   "text": "",
+   "unreadable": "OCR confidence 24 over 203 words is too low to trust"
+  }
+ ],
+ "created": "2026-12-19T02:56:53"
+}
