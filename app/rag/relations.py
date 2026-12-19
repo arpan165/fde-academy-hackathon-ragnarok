@@ -140,6 +140,7 @@ class Context:
     city: str | None = None
     region: str | None = None
     cause: str | None = None   # collision | flood
+    named_docs: frozenset = frozenset()  # document ids the question names ("NR-2/2026/14"): always shown
 
 
 def _d(s: str | None) -> dt.date | None:
@@ -171,7 +172,8 @@ def in_force(c: Chunk, ctx: Context, g: Graph) -> tuple[bool, str]:
         if r.relation == "expires" and r.dst == f"{m.source_file}#*" and (rd := _d(r.date)) and ctx.as_of > rd:
             return False, f"{m.source_file} lapsed on {rd:%d %B %Y}"
     if m.document_role in ("circular", "regional_memo"):
-        if m.region and ctx.region and m.region != ctx.region:
+        named = any(d in (m.context or "").upper().replace("-", "/") for d in ctx.named_docs)
+        if m.region and ctx.region and m.region != ctx.region and not named:
             return False, f"{c.citation} applies only to {m.region}"
     return True, ""
 

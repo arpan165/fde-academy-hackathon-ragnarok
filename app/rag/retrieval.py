@@ -225,8 +225,9 @@ def allowed(c: Chunk, q: RetrievalQuery) -> tuple[bool, str]:
         return False, "role"
     if q.policy_version and m.document_role == "policy_wording" and m.policy_version and m.policy_version != q.policy_version:
         return False, "policy version"
-    if q.region and m.region and m.document_role in ("circular", "regional_memo") and m.region != q.region:
-        return False, "region"
+    if q.region and m.region and m.document_role in ("circular", "regional_memo") and m.region != q.region \
+            and not _names_document(q.text, m.context):
+        return False, "region"  # a document the question names explicitly is always shown, so it can be explained
     if m.evidence_type in ("rule", "table_row", "definition") and m.document_role != "policy_wording":
         on = {"loss_date": q.loss_date, "intimation_date": q.intimation_date}.get(m.window_basis or "") or q.as_of
         f = _d(m.effective_from)
@@ -238,6 +239,15 @@ def allowed(c: Chunk, q: RetrievalQuery) -> tuple[bool, str]:
     if m.evidence_type == "event" and (f := _d(m.effective_from)) and f > q.as_of:
         return False, "event after the relevant date"
     return True, ""
+
+
+DOC_ID = re.compile(r"\b(?:LS[/-]CL[/-]\d{4}[/-]\d{1,2}|[A-Z]{2}-\d/\d{4}/\d{1,2})\b", re.I)
+
+
+def _names_document(text: str, context: str | None) -> bool:
+    ids = {d.upper().replace("-", "/") for d in DOC_ID.findall(text or "")}
+    ctx = (context or "").upper().replace("-", "/")
+    return bool(ids) and any(d in ctx for d in ids)
 
 
 def _d(s):
@@ -280,15 +290,25 @@ class HybridRetriever:
         dense_rank = [i for i, _ in dense_hits if i < len(self.chunks)]
         dense_score = dict(dense_hits)
         fused: dict[int, float] = {}
+        named = {d.upper().replace("-", "/") for d in re.findall(r"\b(?:LS[/-]CL[/-]\d{4}[/-]\d{1,2}|NR-\d/\d{4}/\d{1,2}|[A-Z]{2}-\d/\d{4}/\d{1,2})\b", query.text, re.I)}
+        if named:
+            for i in ok_idx:
+                ctx_id = (self.chunks[i].metadata.context or "").upper().replace("-", "/")
+                if any(d in ctx_id for d in named):
+                    fused[i] = fused.get(i, 0.0)
         for rank_list in (lex_rank, dense_rank):
             for r, i in enumerate(rank_list):
                 fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + r + 1)
         ids = {x.upper() for x in re.findall(r"\b(?:CL-\d{2}-\d{7}|LS-PC-\d{2}-\d{6}|G-\d{3})\b", query.text, re.I)}
         clause_ids = set(re.findall(r"\b(?:clause\s+)?([A-H]\d{1,2}[A-Z]?)\b", query.text)) | set(
             re.findall(r"\b(\d{1,2}\.\d{1,2})\b", query.text))
+        # a question that names a document ("memo NR-2/2026/14", "circular LS/CL/2026/43") wants that document
+        doc_ids = {d.upper().replace("-", "/") for d in re.findall(r"\b(?:LS[/-]CL[/-]\d{4}[/-]\d{1,2}|NR-\d/\d{4}/\d{1,2}|[A-Z]{2}-\d/\d{4}/\d{1,2})\b", query.text, re.I)}
         for i in list(fused):
             m = self.chunks[i].metadata
             b = 0.0
+            if doc_ids and m.context and any(d in m.context.upper().replace("-", "/") for d in doc_ids):
+                b += 0.03
             if ids & {x for x in (m.claim_no, m.policy_no, m.garage_id) if x}:
                 b += 0.02
             if m.clause and any(m.clause.endswith(" " + c) for c in clause_ids):
@@ -346,7 +366,8 @@ class HybridRetriever:
     def retrieve(self, question: str, query: RetrievalQuery, k: int = 6) -> EvidenceSet:
         hits = self.search(query, top_k=max(k, 8))
         ctx = Context(as_of=query.as_of, loss_date=query.loss_date, intimation_date=query.intimation_date,
-                      city=query.city, region=query.region, cause=query.claim_cause)
+                      city=query.city, region=query.region, cause=query.claim_cause,
+                      named_docs=frozenset(d.upper().replace("-", "/") for d in DOC_ID.findall(question or "")))
         primary = [h.chunk for h in hits if h.chunk.metadata.status != "unavailable"][:k]
         unavailable = [h.chunk for h in hits[:k + 2] if h.chunk.metadata.status == "unavailable"]
         hit_rank = {h.chunk.chunk_id: i for i, h in enumerate(hits)}

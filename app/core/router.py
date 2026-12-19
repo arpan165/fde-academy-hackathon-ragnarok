@@ -105,63 +105,105 @@ def _decline_reason(ql: str, ents: dict) -> str | None:
     return None
 
 
+# ---- intent signals ------------------------------------------------------------------------------------------
+# A policy concept means the question is about a rule in the documents, whatever claim it mentions.
+POLICY_CONCEPT = (r"\b(ncb|no[- ]claims? bonus|bonus|renewal|slab|depreciat\w*|deductible|excess|wording|clause|schedule|"
+                  r"add-?ons?|nil dep\w*|zero dep\w*|consumables?|engine protect|cover(ed|s|age)?|exclu\w*|exception|"
+                  r"towing|tow(ed)?|haul\w*|flatbed|idv|total loss|physical survey|survey(ed)? physically|"
+                  r"photo(graph)?s?|rc book|registration certificate|documents? (needed|required)|metro city|night[- ]time|"
+                  r"premium|grievance polic\w*)\b|how (many|long|soon)\b.{0,30}\b(report|intimat|notify|tell)")
+# Explicit asks for a fact stored about one claim. Only these beat a policy concept.
+DB_FACT = (r"\bstatus\b|where is my claim|\bprogress\b|what stage|"
+           r"how much (was|has been|have you|did (you|lanesure|they)) (paid|pay)|amount (was )?paid|\bpayment (made|date|status)|"
+           r"(has|was) .{0,30}\bbeen paid|when (was|will) .{0,30}\b(paid|settled)|"
+           r"\b(phone|mobile|e-?mail|contact)\b")
+# The question points at a claim without naming it ("this claim", "my claim", "it"); memory may fill in which.
+CLAIM_DEIXIS = (r"\b(this|that|my|the same|the) claim\b|\bit\b|^(and|what about|how about)\b|\bthat one\b")
+# Concepts the payable calculator does not compute: "how much for towing / NCB" is a rule question, not a calculation.
+NOT_CALCULATED = r"\b(towing|tow(ed)?|haul\w*|flatbed|ncb|no[- ]claims? bonus|bonus|premium|hospital\w*)\b"
+INTIMATION_ASK = (r"intimat\w*.{0,60}(on time|in time|late|delay|several days|after the loss)|"
+                  r"(on time|late)\b.{0,30}(intimat|report)|reported (on time|late)")
+PAYABLE = (r"\bpayable\b|\bowe\b|how much\b.{0,40}\b(pay|reimburse)|\bwork out\b|\bcalculate\b|\badmissible\b|"
+           r"\bsettlement amount\b|kitna milega")
+POLICY_KEYWORDS = (r"\b(depreciation|deductible|wording|clause|add-?on|nil dep|zero dep|consumable|engine protect|"
+                   r"intimat|report a claim|towing|ncb|no claim bonus|bonus|survey|circular|faq|sop|manual|document|rc book|"
+                   r"licen[cs]e|grievance|complaint|cover|exclu|rate|limit|cap|reimburs|hours|days|katega|kitna|tow|haul)\w*")
+
+
 def route_rules(q: str, ents: dict, has_memory_claim: bool) -> Route | None:
+    """Intent first, precedence fixed. Memory only fills a missing claim number; it never decides the intent.
+
+    1 declines  2 explicit tool intents  3 records on the claim file  4 ambiguity guard (policy concept without an
+    explicit database fact -> documents)  5 claim facts (named claim, or deixis + memory, else ask which claim)
+    6 counts/lists  7 policy keywords  8 (no match) -> LLM chooses
+    """
     ql = q.lower()
     reason = _decline_reason(ql, ents)
     if reason:
         return Route("decline", f"decline:{reason}", ents)
-    has_claim = bool(ents["claim_ids"]) or has_memory_claim
+    named = bool(ents["claim_ids"])
+    deixis = _has(ql, CLAIM_DEIXIS)
+    has_claim = named or has_memory_claim
+    policy = _has(ql, POLICY_CONCEPT)
+    db_fact = _has(ql, DB_FACT)
+
+    # 2 -- explicit tool intents, each with the entities it needs
     if ents["garage_ids"] and _has(ql, r"labou?r (rate|charge|cost)|painting|denting|refit|per panel"):
         return Route("labour_rate", "labour+garage", ents)
     if has_claim and _has(ql, r"(by what date|deadline|resolve|resolution|respond).{0,80}(complain|grievance)|"
                               r"complain\w*.{0,140}(by what date|deadline|resolve|resolution)"):
         return Route("grievance_deadline", "complaint+date", ents)
-    if has_claim and _has(ql, r"intimat\w*.{0,60}(on time|in time|late|delay|several days|after the loss)|"
-                              r"(on time|late)\b.{0,30}(intimat|report)|reported (on time|late)"):
-        return Route("intimation_check", "intimation+claim", ents)
+    if _has(ql, INTIMATION_ASK):
+        if has_claim:
+            return Route("intimation_check", "intimation+claim", ents)
+        if deixis:
+            return Route("clarify", "claim_fact_without_claim", ents)
     if ents["garage_ids"] and _has(ql, r"cashless|network|garage|suspend|repair"):
         return Route("garage_status", "garage_id+cashless", ents)
     if _has(ql, r"^(does|do|is|can|could|may|will|would)\b") and _has(ql, r"\b(memo|circular|endorsement|clause|section)\b"):
-        return Route("doc_question", "yes_no_about_document", ents)  # "Does memo NR-2 let a Pune executive approve…?"
+        return Route("doc_question", "yes_no_about_document", ents)
     if _has(ql, WHO_APPROVES) and _has(ql, r"approv|sanction|authorit"):
         if has_claim:
             return Route("approver", "who_approves", ents)
         if ents["amounts"]:
             return Route("approver", "hypothetical_approver", ents)
         return Route("clarify", "approver_without_claim", ents)
-    payable_words = r"\bpayable\b|\bowe\b|how much\b.{0,40}\b(pay|reimburse)|\bwork out\b|\bcalculate\b|\badmissible\b|\bsettlement amount\b|kitna milega"
-    if _has(ql, payable_words):
-        if has_claim:
+    if _has(ql, PAYABLE) and not _has(ql, NOT_CALCULATED):
+        # "How much will this claim pay?" is a calculation; "how much for towing?" is a rule even with a claim named
+        if named or (has_memory_claim and not policy) or (has_memory_claim and deixis):
             return Route("payable", "payable+claim", ents)
         if _has(ql, r"consumable") and (ents["dates"] or ents["today"]) and ents["amounts"]:
             return Route("payable", "hypothetical_consumables", ents)
-        if _has(ql, r"\bmy claim\b"):
+        if not policy and deixis:
             return Route("clarify", "payable_without_claim", ents)
+
+    # 3 -- a record on the claim file (fax, chat, letter, recording, field note)
     if has_claim and _has(ql, RECORD_WORDS) and not _has(ql, r"\bstatus\b|how much was paid"):
         return Route("doc_question", "record_on_claim_file", ents)
+
+    # 4 -- ambiguity guard: a policy concept wins unless the question explicitly asks for a stored fact
+    if policy and not db_fact:
+        return Route("doc_question", "policy_intent" if not has_claim else "rule_about_claim", ents)
     if has_claim and _has(ql, r"^(does|do|is|are|can|should|must|will|would)\b") and _has(
-            ql, r"\b(referred|refer|survey\w*|physical|photo\w*|depreciat\w*|cover\w*|rule|limit|allowed|eligible)\b"):
-        return Route("doc_question", "rule_about_claim", ents)  # "Does claim X need a physical survey?" 
-    if ents["claim_ids"]:
+            ql, r"\b(referred|refer|survey\w*|physical|photo\w*|rule|limit|allowed|eligible)\b") and not db_fact:
+        return Route("doc_question", "rule_about_claim", ents)
+
+    # 5 -- claim facts: a named claim, or a pointer to one that memory can fill
+    if named:
         return Route("claim_lookup", "claim_id", ents)
-    if _has(ql, r"\bmy (claim|policy)\b") and not ents["policy_ids"]:
-        if has_memory_claim:
-            return Route("claim_lookup", "my_claim+memory", ents)
-        if _has(ql, r"\bstatus\b|\bupdate\b|\bwhere is\b|\bprogress\b"):
-            return Route("clarify", "my_claim_without_id", ents)
-    if has_memory_claim and _has(ql, r"\b(referred|refer|survey\w*|physical|photo\w*|depreciat\w*|"
-                                      r"cover\w*|rule|limit|allowed)\b"):
-        return Route("doc_question", "followup_rule", ents)  # "Does it need a physical survey?" asks about a rule
-    if has_memory_claim and _has(ql, r"\b(that|this|the same|it)\b.*\b(claim|one|status|it)\b|^(and|what about|how about)\b"):
-        return Route("claim_lookup", "followup", ents)
-    if _has(ql, r"\b(add-?on|nil dep|zero dep|cover|covers|policy year|clause|wording|deductible|allowed|limit)\b"):
-        pass  # "how many claims a year does my add-on cover?" asks a rule, not a count
-    elif _has(ql, r"\b(how many|count|number of|list (all )?(the )?)\b.{0,30}\bclaims\b") or (
-            ents["statuses"] and _has(ql, r"\bhow many\b|\bcount\b|\blist\b")):
+    if deixis or db_fact:
+        if has_memory_claim and (deixis or db_fact):
+            return Route("claim_lookup", "followup", ents)
+        if db_fact or _has(ql, r"\bmy claim\b") and _has(ql, r"\bstatus\b|\bupdate\b|\bwhere is\b|\bprogress\b"):
+            return Route("clarify", "claim_fact_without_claim", ents)
+
+    # 6 -- counts and lists of claims
+    if not policy and (_has(ql, r"\b(how many|count|number of|list (all )?(the )?)\b.{0,30}\bclaims\b") or (
+            ents["statuses"] and _has(ql, r"\bhow many\b|\bcount\b|\blist\b"))):
         return Route("aggregate_query", "count_or_list", ents)
-    if _has(ql, r"\b(depreciation|deductible|wording|clause|add-?on|nil dep|zero dep|consumable|engine protect|"
-               r"intimat|report a claim|towing|ncb|no claim bonus|survey|circular|faq|sop|manual|document|rc book|"
-               r"licen[cs]e|grievance|complaint|cover|exclu|rate|limit|cap|reimburs|hours|days|katega|kitna|tow|haul)\w*"):
+
+    # 7 -- remaining policy vocabulary
+    if policy or _has(ql, POLICY_KEYWORDS):
         return Route("doc_question", "policy_keywords", ents)
     return None
 

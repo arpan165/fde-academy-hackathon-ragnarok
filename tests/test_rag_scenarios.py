@@ -258,3 +258,12 @@ def test_f8_no_document_needed_for_ambiguous_status():
     # F8 is answered from SQL (clarify route); retrieval must not leak another customer's records
     e = ev("What is the status of my claim?", user=("CU-10625", "customer"))
     assert not any(x.chunk.metadata.document_role in ("approval_email", "customer_chat", "customer_letter") for x in e.chunks)
+
+
+@pytest.mark.parametrize("q,file", [
+    ("Does memo NR-2/2026/14 let a claims executive in Pune approve a flood claim of Rs 1,80,000?", "Memo_NR-2_2026-14"),
+    ("What does circular LS/CL/2026/36 say?", "Circular_LS-CL-2026-36"),
+])
+def test_a_named_document_is_always_retrieved(q, file):
+    # even when its region or date would filter it out, a document the question names comes first so it can be explained
+    assert any(c.startswith(file) for c in cits(ev(q), 3))
