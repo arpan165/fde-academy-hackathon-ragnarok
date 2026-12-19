@@ -7,7 +7,7 @@ A claims-desk assistant for LaneSure's customers, claims executives and claims m
 | | |
 |---|---|
 | Live assistant | https://fde-academy-hackathon-ragnarok-42610058276.asia-south1.run.app/ask · try it at [/docs](https://fde-academy-hackathon-ragnarok-42610058276.asia-south1.run.app/docs) · chatbot with voice input at [/ui](https://fde-academy-hackathon-ragnarok-42610058276.asia-south1.run.app/ui) (demo logins in [docs/USER_LOGINS.md](docs/USER_LOGINS.md)) |
-| Video walkthrough | [link, 8 to 10 minutes, see hackathon/VIDEO.md] |
+| Video walkthrough | https://drive.google.com/file/d/10EQ6-J_Rmhg32d9SBu_LhjaF-qzD6Xi8/view?usp=sharing |
 | Team | Arpan Samariya ([@arpan165](https://github.com/arpan165)) · Tanya Sinha ([@tanya732](https://github.com/tanya732)) · Ajay Bundele ([@achieversclub1980-VSmart](https://github.com/achieversclub1980-VSmart)); see [TEAM.md](TEAM.md) |
 
 ## What it does
