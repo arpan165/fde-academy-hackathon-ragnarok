@@ -24,7 +24,25 @@ What happens with the ID and role:
 
 ## Demo accounts
 
-Use any email (e.g. `demo@lanesure.example`) and any password.
+### Quick reference
+
+| User ID | Password | Email | Role |
+|---|---|---|---|
+| `CU-11738` | `Demo@2026` | `meera.mehta@demo.lanesure.example` | Customer |
+| `CU-12225` | `Demo@2026` | `manoj.fernandes@demo.lanesure.example` | Customer |
+| `CU-11971` | `Demo@2026` | `amit.gill@demo.lanesure.example` | Customer |
+| `CU-10625` | `Demo@2026` | `aditya.bose@demo.lanesure.example` | Customer |
+| `CU-12350` | `Demo@2026` | `aishwarya.kamath@demo.lanesure.example` | Customer |
+| `CU-10006` | `Demo@2026` | `karan.bose@demo.lanesure.example` | Customer |
+| `ST-003` | `Demo@2026` | `executive.st003@demo.lanesure.example` | Claims Executive |
+| `ST-001` | `Demo@2026` | `executive.st001@demo.lanesure.example` | Claims Executive |
+| `ST-031` | `Demo@2026` | `manager.st031@demo.lanesure.example` | Claims Manager |
+| `ST-032` | `Demo@2026` | `manager.st032@demo.lanesure.example` | Claims Manager |
+
+The emails and password are demo values for filling in the form, not credentials: the UI does not check passwords,
+and any email works. They are deliberately not the customers' contact details from the database. Access is decided
+only by the **user ID and role**, which the backend checks against the claims database. Any executive ID from `ST-001`
+to `ST-018` and any manager ID from `ST-031` to `ST-035` works the same way.
 
 ### Customers (role: Customer)
 
