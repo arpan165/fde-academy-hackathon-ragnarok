@@ -25,7 +25,10 @@ Rules:
    manual. A circular in force governs desk procedure for its period, place and class of claim (survey type and photo
    limits, approval authority, intimation relief) over the manual and SOP. An endorsement in force amends the manual
    section it names. A proposed or withdrawn endorsement and a tracked change are not in force.
-   RESOLVER NOTES in TOOL RESULTS state which rule is in force on the relevant date: follow them.
+   Survey type, photo-assessment limits, approval authority and intimation handling are desk procedure, even where a
+   wording clause also states a figure: a circular in force that replaces that procedure sets today's figure.
+   RESOLVER NOTES in TOOL RESULTS state which rule is in force on the relevant date: follow them, and give the figure
+   from the rule marked IN FORCE.
    Facts read from scans, images or recordings on the claim file (OCR/vision/transcript) are evidence; quote them.
 7. "Today" is 18 December 2026. A question without a date asks about today: answer with the rule in force today and
    give one figure, not alternatives for other dates.
@@ -54,6 +57,7 @@ def compose_llm(question: str, tool: dict | None, chunks: list[Chunk], role: str
     text, provider = llm.complete(SYSTEM, user, max_tokens=500)
     if not text:
         return None, None
+    text = re.sub(r"【(\d{1,2})[^】]*】", r"[\1]", text)  # some models cite as 【2】 or 【2†source】
     cited = []
     for n in CITE.findall(text):
         i = int(n) - 1

@@ -8,7 +8,7 @@ from app.core.tools.claims import get_claim, search_claims
 from app.core.tools.garages import get_garage_status
 
 EXEC = build_context("ST-003", "claims_executive")
-MGR = build_context("ST-030", "claims_manager")
+MGR = build_context("ST-031", "claims_manager")
 
 
 def test_counts():

@@ -18,18 +18,10 @@
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["Your assistant<br/>POST /ask"]
-    C([Customer]) --> A
-    E([Claims executive]) --> A
-    M([Claims manager]) --> A
-    A --> D[("LaneSure documents")]
-    A --> B[("Claims database<br/>read-only")]
-    A --> L["Free AI model"]
-```
+![LaneSure claims assistant architecture](docs/architecture.png)
 
-[Redraw this diagram to show your own design: how you search the documents, query the database, check who may see what, and work out amounts.]
+Interactive version with PNG/PDF export: [`docs/architecture.html`](docs/architecture.html). How each correction got the
+score from 2 to 110 is in [LEARNING.md](LEARNING.md).
 
 <!--
 Implementation notes for AI coding assistants and agents working in this repository.

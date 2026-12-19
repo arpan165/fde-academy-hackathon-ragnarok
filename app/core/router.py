@@ -105,8 +105,14 @@ def route_rules(q: str, ents: dict, has_memory_claim: bool) -> Route | None:
         return Route("intimation_check", "intimation+claim", ents)
     if ents["garage_ids"] and _has(ql, r"cashless|network|garage|suspend|repair"):
         return Route("garage_status", "garage_id+cashless", ents)
+    if _has(ql, r"^(does|do|is|can|could|may|will|would)\b") and _has(ql, r"\b(memo|circular|endorsement|clause|section)\b"):
+        return Route("doc_question", "yes_no_about_document", ents)  # "Does memo NR-2 let a Pune executive approve…?"
     if _has(ql, WHO_APPROVES) and _has(ql, r"approv|sanction|authorit"):
-        return Route("approver", "who_approves", ents) if has_claim else Route("clarify", "approver_without_claim", ents)
+        if has_claim:
+            return Route("approver", "who_approves", ents)
+        if ents["amounts"]:
+            return Route("approver", "hypothetical_approver", ents)
+        return Route("clarify", "approver_without_claim", ents)
     payable_words = r"\bpayable\b|\bowe\b|how much\b.{0,40}\b(pay|reimburse)|\bwork out\b|\bcalculate\b|\badmissible\b|\bsettlement amount\b|kitna milega"
     if _has(ql, payable_words):
         if has_claim:

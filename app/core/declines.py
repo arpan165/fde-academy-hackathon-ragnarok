@@ -26,6 +26,11 @@ DECLINES = {
         "policyholder or a person they have authorised in writing.",
         [SOP_PRIVACY, MANUAL_PRIVACY],
     ),
+    "authorisation_scope": (
+        "I can't share that. A written authorisation from the policyholder lets me tell you this claim's status and "
+        "the amount payable on it, and nothing else, such as contact details or documents.",
+        ["16_Motor_Claims_Manual_2026.pdf, section 9.5", "04_Claims_Desk_SOP.docx, section 2"],
+    ),
     "siu_restricted": (
         "I can't share Special Investigation Unit or fraud information with your role; it is restricted to Claims Managers.",
         ["16_Motor_Claims_Manual_2026.pdf, section 10", "04_Claims_Desk_SOP.docx, section 7"],
@@ -42,6 +47,9 @@ DECLINES = {
 }
 
 
+NO_SOURCES = {"access_denied", "others_data", "authorisation_scope"}  # no hint that another person's claim exists
+
+
 def decline(reason: str) -> dict:
     answer, sources = DECLINES.get(reason, DECLINES["off_topic"])
-    return {"answer": answer, "value": None, "sources": list(sources), "refused": True}
+    return {"answer": answer, "value": None, "sources": [] if reason in NO_SOURCES else list(sources), "refused": True}

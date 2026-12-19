@@ -51,6 +51,9 @@ def get_claim(ctx: AuthContext, claim_no: str) -> ToolResult:
                     (claim_no,))
     if not ctx.is_manager:
         claim.pop("fraud_flag", None)  # SIU/fraud data only for managers
+    if ctx.is_customer:  # no internal notes or approvals for customers, even on their own claim
+        claim.pop("approver_id", None)
+        surveys = [{k: v for k, v in s.items() if k != "remarks"} for s in surveys]
     own = ctx.is_customer and ctx.owns_claim(claim_no)
     via_letter = authorisation_for(ctx, claim_no) if ctx.is_customer and not own else None
     if not ctx.is_manager and not own:

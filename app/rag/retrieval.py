@@ -201,6 +201,9 @@ def allowed(c: Chunk, q: RetrievalQuery) -> tuple[bool, str]:
     m = c.metadata
     if m.access_class == "siu_restricted" and q.user_role != "claims_manager" and not q.include_restricted:
         return False, "siu_restricted"
+    if q.user_role == "customer" and m.document_role in ("approval_email", "transcript", "it_ticket", "siu_report",
+                                                          "garage_audit"):
+        return False, "internal record"
     if q.user_role == "customer" and m.document_role in RECORD_ROLES:
         if not m.claim_no or m.claim_no not in q.own_claim_ids:
             return False, "record of another customer"

@@ -152,6 +152,28 @@ def approval_override_for(region: str | None, cause: str | None, intimation: dt.
     return best
 
 
+def hypothetical_approver(question: str, amount: int, intimation: dt.date | None) -> ToolResult:
+    """'A flood claim handled by the Pune desk, intimated on 5 Dec, payable Rs 1,80,000: who approves?'"""
+    ql = question.lower()
+    city = next((c for c in CITIES if re.search(rf"\b{c.lower()}\b", ql)), None)
+    region = region_of(city) if city else next((r for r in REGIONS if r.lower() in ql), None)
+    cause = "flood" if re.search(r"flood|heavy rain|waterlog", ql) else ("collision" if "collision" in ql else None)
+    limits = RATES["approval_limits"]
+    exec_limit, mgr_limit = limits["claims_executive"]["value"], limits["claims_manager"]["value"]
+    sources, trace = [limits["claims_executive"]["source"]], []
+    o = approval_override_for(region, cause, intimation)
+    if o:
+        exec_limit, mgr_limit = o.exec_limit, o.manager_limit or mgr_limit
+        sources = o.citations + sources
+        trace.append(f"{o.citations[0]} sets executive up to {exec_limit}, manager up to {mgr_limit} for {cause} claims in {region}")
+    else:
+        trace.append(f"no circular or memo varies the limits for {cause or 'this'} claims in {region or 'this place'}: SOP section 5")
+    role = ("Claims Executive" if amount <= exec_limit else "Claims Manager" if amount <= mgr_limit else "Head of Claims")
+    return ToolResult(data={"amount": amount, "role": role, "exec_limit": exec_limit, "mgr_limit": mgr_limit,
+                            "region": region, "city": city, "cause": cause, "override": bool(o)},
+                      trace=trace, sources=sources, value=role)
+
+
 # ---------------------------------------------------------------- complaints
 MONTHS = "January February March April May June July August September October November December".split()
 SPOKEN_DATE = re.compile(r"(?:(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),? )?(?:the )?(\d{1,2})(?:st|nd|rd|th)? of (" + "|".join(MONTHS) + r")(?:,? (20\d{2}))?", re.I)
