@@ -8,7 +8,29 @@ STATUSES = ("intimated", "surveyed", "assessed", "approved", "settled", "rejecte
 OPEN_STATUSES = ("intimated", "surveyed", "assessed", "approved", "referred")
 
 
+def authorisation_for(ctx: AuthContext, claim_no: str) -> str | None:
+    """A customer named in a written authorisation from the policyholder for this claim (manual 9.5/9.6) may see its
+    status and payable amount. Returns the letter's citation, or None."""
+    import re
+    if not ctx.is_customer:
+        return None
+    me = db.one("SELECT full_name FROM customers WHERE customer_id = ?", (ctx.user_id,))
+    if not me:
+        return None
+    from app.rag.retrieval import get_hybrid
+    for c in get_hybrid().chunks:
+        m = c.metadata
+        if m.document_role == "customer_letter" and m.claim_no == claim_no and m.status != "unavailable":
+            named = re.search(r"I authorise (?:my \w+, )?(?:Mr|Mrs|Ms|Miss|Dr)\.? ([A-Z][a-z]+(?: [A-Z][a-z]+)+)", c.text)
+            signed = re.search(r"Yours (?:faithfully|sincerely)", c.text)
+            if named and signed and named.group(1).lower() == me["full_name"].lower() and claim_no in c.text:
+                return c.citation
+    return None
+
+
 def _check_claim_access(ctx: AuthContext, claim_no: str):
+    if ctx.is_customer and not ctx.owns_claim(claim_no) and authorisation_for(ctx, claim_no):
+        return
     if not ctx.can_see_claim(claim_no):
         # Same reply whether or not the claim exists, so a customer cannot probe other claim numbers.
         raise AccessDenied("This claim is not on your policies, so I can't share its details.", SOP_PRIVACY)
@@ -29,15 +51,22 @@ def get_claim(ctx: AuthContext, claim_no: str) -> ToolResult:
                     (claim_no,))
     if not ctx.is_manager:
         claim.pop("fraud_flag", None)  # SIU/fraud data only for managers
+    if ctx.is_customer:  # no internal notes or approvals for customers, even on their own claim
+        claim.pop("approver_id", None)
+        surveys = [{k: v for k, v in s.items() if k != "remarks"} for s in surveys]
     own = ctx.is_customer and ctx.owns_claim(claim_no)
+    via_letter = authorisation_for(ctx, claim_no) if ctx.is_customer and not own else None
     if not ctx.is_manager and not own:
         customer = {**customer, "phone": mask(customer["phone"], ctx), "email": mask(customer["email"], ctx)}
     tables = ["claims", "policies", "customers"] + (["surveys"] if surveys else []) + (["payments"] if payments else [])
+    if via_letter:  # an authorised person sees status and amount only, never contacts or IDs
+        customer = {"customer_id": customer["customer_id"], "full_name": customer["full_name"]}
+        surveys = []
     return ToolResult(
         data={"claim": claim, "policy": policy, "policyholder": customer, "surveys": surveys,
               "payments": payments, "items": items},
         trace=[f"claim {claim_no}: status {claim['status']}, policy {claim['policy_no']}"],
-        sources=["database: " + ", ".join(tables)],
+        sources=([via_letter] if via_letter else []) + ["database: " + ", ".join(tables)],
         value=claim["status"],
     )
 

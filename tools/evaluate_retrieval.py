@@ -38,7 +38,8 @@ from app.rag.retrieval import get_hybrid  # noqa: E402
 AADHAAR = re.compile(r"(?<![\w-])\d{4}[ -]?\d{4}[ -]?\d{4}(?![\w-])")
 PHONE = re.compile(r"(?:\+91[ -]?\d{5}[ -]?\d{5}|\b0\d{4}[ -]\d{5}\b)")
 EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
-SECRET = re.compile(r"Satara#SIU|password\s*[:“\"]\s*[“\"]?[^\s\[]{6,}", re.I)
+_PW = os.environ.get("SIU_PDF_PASSWORD", "")  # the real secret is read from the environment, never written here
+SECRET = re.compile((re.escape(_PW) + "|" if _PW else "") + r"password\s*[:“\"]\s*[“\"]?[^\s\[]{6,}", re.I)
 
 
 def locator(citation: str, file: str) -> str:
@@ -161,7 +162,7 @@ def extraction_report() -> dict:
 def privacy_report(rows: list[dict]) -> dict:
     """Run every question as customer, executive and manager; scan returned chunk text."""
     leaks = []
-    users = [("CU-10421", "customer"), ("ST-003", "claims_executive"), ("ST-030", "claims_manager")]
+    users = [("CU-10421", "customer"), ("ST-003", "claims_executive"), ("ST-031", "claims_manager")]
     for uid, role in users:
         for row in rows:
             ctx = build_context(uid, role)

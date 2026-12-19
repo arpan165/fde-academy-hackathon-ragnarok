@@ -18,18 +18,10 @@
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["Your assistant<br/>POST /ask"]
-    C([Customer]) --> A
-    E([Claims executive]) --> A
-    M([Claims manager]) --> A
-    A --> D[("LaneSure documents")]
-    A --> B[("Claims database<br/>read-only")]
-    A --> L["Free AI model"]
-```
+![LaneSure claims assistant architecture](docs/architecture.png)
 
-[Redraw this diagram to show your own design: how you search the documents, query the database, check who may see what, and work out amounts.]
+Interactive version with PNG/PDF export: [`docs/architecture.html`](docs/architecture.html). How each correction got the
+score from 2 to 110 is in [LEARNING.md](LEARNING.md).
 
 <!--
 Implementation notes for AI coding assistants and agents working in this repository.
@@ -50,7 +42,12 @@ cp app/.env.example app/.env        # then paste your keys into app/.env
 python -m app.main                  # serves http://localhost:8000/ask
 ```
 
-[Change these lines if your start command is different. The judges run exactly what is written here.]
+Environment (`app/.env`, never committed): `OPENROUTER_API_KEY` (free models), `ANTHROPIC_API_KEY` (Claude, optional,
+used when the free models fail; `CLAUDE_MODEL` defaults to `claude-opus-5-5`), `GROQ_API_KEY` (optional),
+`SIU_PDF_PASSWORD` (opens the SIU file for claims managers at runtime). Offline extraction for scans, images and
+audio: `python -m app.rag.extract` (needs Tesseract + Poppler; `faster-whisper` for audio). For LangSmith tracing,
+set `LANGSMITH_API_KEY`, `LANGSMITH_TRACING=true`, and `LANGSMITH_PROJECT=lanesure`. The request pipeline and
+LLM calls are traced automatically; `LANGSMITH_ENDPOINT` is optional for the default cloud endpoint.
 
 ## Results
 

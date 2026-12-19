@@ -7,4 +7,7 @@ python-docx
 openpyxl
 rank-bm25
 openai
-openpyxl
+qdrant-client
+fastembed
+anthropic
+langsmith

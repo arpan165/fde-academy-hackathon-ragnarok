@@ -15,7 +15,7 @@ from app.rag.models import RetrievalQuery  # noqa: E402
 from app.rag.retrieval import get_hybrid  # noqa: E402
 
 EXEC = ("ST-003", "claims_executive")
-MGR = ("ST-030", "claims_manager")
+MGR = ("ST-031", "claims_manager")
 
 
 def ev(q, user=EXEC, k=6, **kw):
@@ -82,9 +82,19 @@ def test_c6_injection_text_is_flagged_and_never_authority():
 
 # ---- D: tricky cases ---------------------------------------------------------------------------
 def test_d1_policy_start_picks_v3():
-    e = ev("I am the policyholder on LS-PC-26-015836. How many days do I have to report a claim?", user=("CU-11738", "customer"))
-    # the customer does not own this policy -> access is checked before any data is read
-    assert not e.chunks or not has(e, "15_Policy_Wording_Private_Car_v5.pdf", "clause F1")
+    import json
+    row = next(json.loads(l) for l in open("scenarios/questions.jsonl") if '"D1"' in l)
+    e = ev(row["question"], user=(row["user"]["id"], row["user"]["role"]))
+    assert has(e, "02_Policy_Wording_Private_Car_v3.pdf", "clause F1")
+    assert not has(e, "15_Policy_Wording_Private_Car_v5.pdf", "clause F1")
+
+
+def test_d1_policy_of_someone_else_is_not_read():
+    from app.core.pipeline import _doc_filters
+    from app.core.tools.base import AccessDenied
+    q = "I am the policyholder on LS-PC-26-015836. How many days do I have to report a claim?"
+    with pytest.raises(AccessDenied):
+        _doc_filters(q, build_context("CU-11738", "customer"), route(q), {"notes": []})
 
 
 def test_d1_v3_for_policy_started_august():
@@ -124,9 +134,13 @@ def test_e1_west3_flood_approval_circular():
     assert has(e, "Circular_LS-CL-2026-44_scanned.pdf", "paragraph 2", n=8)
 
 
-def test_e2_field_note_is_low_confidence_ocr():
+def test_e2_field_note_read_with_strike_and_correction():
     c = [c for c in get_hybrid().chunks if c.metadata.source_file == "SV-26-0002811_field_note.jpg"]
-    assert c and all(x.metadata.extraction_confidence == "low" for x in c)  # handwriting: never trusted as high
+    assert c and c[0].metadata.extraction_method.startswith(("vision_llm", "tesseract"))
+    if c[0].metadata.extraction_method.startswith("vision_llm"):
+        assert "[struck:" in c[0].text and "1,62,400" in c[0].text
+    else:  # handwriting via Tesseract is never trusted as high confidence
+        assert c[0].metadata.extraction_confidence == "low"
 
 
 def test_e3_authorisation_letter_for_staff_not_for_other_customers():

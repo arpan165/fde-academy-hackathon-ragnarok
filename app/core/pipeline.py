@@ -5,7 +5,7 @@ import re
 import time
 
 from app.core import composer, guard, memory
-from app.core.auth import AuthContext, UnknownRole, build_context
+from app.core.auth import AuthContext
 from app.core.calculator import resolve_policy_version
 from app.core.config import TODAY
 from app.core.declines import decline
@@ -18,6 +18,7 @@ from app.core.tools.base import AccessDenied, NotFound, ToolResult
 from app.core.tools.claims import OPEN_STATUSES, get_claim, known_cities, search_claims
 from app.core.tools.garages import get_garage_status
 from app.core.tools.payable import get_hypothetical_consumables, get_payable
+from langsmith import traceable
 
 log = logging.getLogger("lanesure")
 
@@ -191,14 +192,24 @@ def _relevant_date(q: str, r: Route):
 
 def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
     filters, extra = _doc_filters(q, ctx, r, trace)
+    claim = (r.entities["claim_ids"] or [None])[0] or trace.get("memory_claim")
+    if claim and ctx.can_see_claim(claim):
+        from app.core import db
+        row = db.one("SELECT claim_no, status, loss_date, intimation_date, cause, loss_city, estimate_amount, mode "
+                     "FROM claims WHERE claim_no = ?", (claim,))
+        if row:
+            trace["notes"].append("CLAIM FACTS (database): " + ", ".join(f"{k}={v}" for k, v in row.items() if v is not None))
+            extra = extra + ["database: claims"]
     ev = evidence(q, ctx, filters, k=6, as_of=_relevant_date(q, r), claim_no=trace.get("memory_claim"))
-    # Wording/add-on clauses lead the material (manual 2.1: the wording prevails).
+    # The resolved, in-force evidence leads; the best wording/add-on clauses are always included too
+    # (manual 2.1: the wording prevails), but they no longer push the rule in force out of first place.
     gov = evidence(q, ctx, {**filters, "doc_types": ["wording", "addon_wording"]}, k=2)
-    chunks = [AppChunk.from_rag(x.chunk) for x in gov.chunks[:2]]
-    for x in ev.chunks:
+    chunks = [AppChunk.from_rag(x.chunk) for x in ev.chunks[:9]]
+    for x in gov.chunks[:2]:
         c = AppChunk.from_rag(x.chunk)
-        if c.citation not in {y.citation for y in chunks} and len(chunks) < 8:
-            chunks.append(c)
+        if c.citation not in {y.citation for y in chunks}:
+            chunks.insert(min(2, len(chunks)), c)
+    trace["notes"] = [n if n.startswith("CLAIM FACTS") else f"RESOLVER NOTE: {n}" for n in trace["notes"]]
     trace["chunks"] = [c.id for c in chunks]
     trace["notes"] += ev.resolver_trace[:6]
     # The question is about a specific record we cannot read: say so, never guess (manual 2.8).
@@ -210,7 +221,7 @@ def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
         return _resp(f"The {u['source']} on file cannot be read ({u['reason']}), so what it says is not available in "
                      f"LaneSure's records. Please ask for a fresh copy rather than relying on a guess.",
                      "not_found", [u["source"], "16_Motor_Claims_Manual_2026.pdf, section 2.8"])
-    out, prov = composer.compose_llm(q, {"notes": trace["notes"]} if trace["notes"] else None, chunks)
+    out, prov = composer.compose_llm(q, {"notes": trace["notes"]} if trace["notes"] else None, chunks, role=ctx.role)
     trace["provider"] = prov
     if out is None:
         out = composer.template_from_chunks(chunks)
@@ -226,29 +237,56 @@ def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
 SIU = re.compile(r"\b(siu|special investigation|fraud|investigation unit)\b", re.I)
 
 
-def answer(question: str, user_id: str, role: str, conversation_id: str | None) -> dict:
+SAFE_UNKNOWN = "I can only help with policies and claims linked to your account."
+
+
+@traceable(name="lanesure.answer", run_type="chain")
+def answer(question: str, ctx: AuthContext, conversation_id: str | None) -> dict:
+    """ctx comes from app/security/identity.py, built once from the request payload; nothing here re-reads the role."""
     t0 = time.time()
     trace = {"route": None, "reason": None, "tools": [], "chunks": [], "provider": None, "notes": []}
-    ctx = None
     own_contacts = frozenset()
+    role = ctx.role
+    if not ctx.verified:  # unknown customer or staff id: refuse without saying whether the id exists
+        log.info(json.dumps({"route": "unverified_identity", "role": role, "refused": True, "latency_ms": 0}))
+        return guard.finalize({"answer": SAFE_UNKNOWN, "value": None, "sources": [], "refused": True}, ctx)
     try:
-        ctx = build_context(user_id, role)  # role check happens before any data is read
         mem = memory.get(conversation_id, ctx.user_id)
         r = route(question, memory_claim=mem.claim if mem else None)
         trace.update(route=r.name, reason=r.reason, via=r.via)
         claim_no = _claim_for(r, mem)
         trace["memory_claim"] = mem.claim if mem else None
+        from app.core.tools.claims import authorisation_for
+        named_claim = (r.entities["claim_ids"] or [None])[0]
+        via_letter = (ctx.is_customer and named_claim and not ctx.owns_claim(named_claim)
+                      and authorisation_for(ctx, named_claim))
         if SIU.search(question) and not ctx.is_manager:
             resp = decline("siu_restricted")
+        elif ctx.is_customer and named_claim and not ctx.owns_claim(named_claim) and not via_letter \
+                and r.name not in ("decline",):
+            resp = decline("access_denied")  # checked before any route reads data about someone else's claim
+        elif via_letter and (r.name not in ("claim_lookup", "payable") or re.search(
+                r"\b(phone|mobile|email|contact|address|aadhaar|pan|bank|document|letter|survey|remark)\w*", question, re.I)):
+            resp = decline("authorisation_scope")  # a written authorisation covers status and amount only
         elif r.name == "decline":
             resp = decline(r.reason.split(":", 1)[1] if ":" in r.reason else "off_topic")
-        elif r.name == "clarify" or (r.name in ("claim_lookup", "payable", "approver") and not claim_no
-                                       and r.reason != "hypothetical_consumables"):
+        elif r.name == "clarify" or (r.name in ("claim_lookup", "payable", "approver", "intimation_check", "grievance_deadline") and not claim_no
+                                       and r.reason not in ("hypothetical_consumables", "hypothetical_approver")):
             resp = handle_clarify(question, ctx, trace)
         elif r.name == "claim_lookup":
             resp = handle_claim_lookup(question, ctx, claim_no, trace)
         elif r.name == "payable":
             resp = handle_payable(question, ctx, r, claim_no, trace)
+        elif r.name == "approver" and r.reason == "hypothetical_approver":
+            from app.core.tools.rules import hypothetical_approver
+            t = hypothetical_approver(question, r.entities["amounts"][0], (r.entities["dates"] or [None])[0])
+            trace["tools"].append("hypothetical_approver")
+            d = t.data
+            where = f"{d['cause'] + ' ' if d['cause'] else ''}claims in {d['region'] or 'that region'}"
+            resp = _resp(f"A {d['role']} can approve a payable amount of {inr(d['amount'])}: for {where} the Claims "
+                         f"Executive limit is {inr(d['exec_limit'])} and the Claims Manager limit {inr(d['mgr_limit'])}"
+                         + (" (varied by the circular or memo in force for that region)." if d["override"] else " (SOP section 5)."),
+                         d["role"], t.sources)
         elif r.name == "approver":
             t: ToolResult = get_approver(ctx, claim_no)
             trace["tools"].append("get_approver")
@@ -270,10 +308,44 @@ def answer(question: str, user_id: str, role: str, conversation_id: str | None) 
                              f"{when:%d %B %Y}. {why}")
                 sources += t.sources
             resp = _resp(" ".join(parts), value, list(dict.fromkeys(sources)))
+        elif r.name == "intimation_check" and claim_no:
+            from app.core.tools.rules import check_intimation
+            t = check_intimation(ctx, claim_no)
+            trace["tools"].append("check_intimation")
+            d = t.data
+            basis = (f"a relief circular allows {d['relief_days']} days for {d['cause'].replace('_', ' ')} losses in "
+                     f"{d['city']} in its window" if d["relief_days"] else f"the governing wording allows {d['wording_limit']}")
+            resp = _resp(f"{'Yes' if d['on_time'] else 'No'}: claim {claim_no} was intimated {d['delay_days']} days after "
+                         f"the loss, and {basis}." + ("" if d["on_time"] else " A late intimation is referred to a Claims Manager."),
+                         t.value, t.sources)
+        elif r.name == "grievance_deadline" and claim_no:
+            from app.core.tools.rules import grievance_deadline
+            t = grievance_deadline(ctx, claim_no)
+            trace["tools"].append("grievance_deadline")
+            d = t.data
+            raised = __import__("datetime").date.fromisoformat(d["raised_on"])
+            resp = _resp(f"LaneSure must resolve the complaint on claim {claim_no} by {t.value}: it was registered on "
+                         f"{raised:%A %d %B %Y}, and the Grievance Redressal Policy allows {d['days']} days to resolve it.",
+                         t.value, t.sources)
+        elif r.name == "labour_rate":
+            from app.core.tools.rules import labour_rate
+            t = labour_rate(ctx, r.entities["garage_ids"][0], question)
+            trace["tools"].append("labour_rate")
+            d = t.data
+            resp = _resp(f"LaneSure allows {inr(d['rate'])} {d['unit'] or ''} for {(d['operation'] or 'that operation').lower()} "
+                         f"at garage {d['garage']} ({d['city']}, city tier {d['tier']}): the 2026 base rate times the "
+                         f"tier {d['tier']} multiplier.", d["rate"], t.sources)
         elif r.name == "aggregate_query":
             resp = handle_aggregate(question, ctx, r, trace)
         else:
             resp = handle_doc(question, ctx, r, trace)
+        if (not resp.get("refused") and claim_no and r.name in ("intimation_check", "payable", "claim_lookup")
+                and re.search(r"\band (who|which role)\b.{0,40}\b(approve|authorit)", question, re.I)):
+            t2 = get_approver(ctx, claim_no)  # second intent in one question: answer both
+            trace["tools"].append("get_approver")
+            resp["answer"] += (f" A {t2.data['approver']} has the authority to approve the payable amount, because "
+                               f"{t2.data['reason']}.")
+            resp["sources"] = list(dict.fromkeys(resp["sources"] + t2.sources))
         if ctx.is_customer:
             from app.core import db
             me = db.one("SELECT phone, email FROM customers WHERE customer_id = ?", (ctx.user_id,))
@@ -281,9 +353,6 @@ def answer(question: str, user_id: str, role: str, conversation_id: str | None) 
         if not resp.get("refused"):
             memory.remember(conversation_id, ctx.user_id, claim=claim_no,
                             policy=(r.entities["policy_ids"] or [None])[0])
-    except UnknownRole:
-        trace["route"] = "unknown_role"
-        resp = decline("unknown_role")
     except AccessDenied as e:
         trace["notes"].append(f"access denied: {e.rule}")
         resp = decline("access_denied")

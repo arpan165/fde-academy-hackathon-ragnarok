@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LaneSure Claims Assistant Architecture</title>
+  <!-- Self-contained rendering: system monospace stack, no web-font fetch.
+       The two scripts below are OPTIONAL and power only the PNG/PDF export
+       buttons; the diagram renders fully offline without them. -->
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" integrity="sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/" crossorigin="anonymous"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+      background: #020617;
+      min-height: 100vh;
+      padding: 2rem;
+      color: white;
+    }
+    
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    
+    .header {
+      margin-bottom: 2rem;
+    }
+    
+    .header-row {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      margin-bottom: 0.5rem;
+    }
+    
+    .pulse-dot {
+      width: 12px;
+      height: 12px;
+      background: #22d3ee;
+      border-radius: 50%;
+      animation: pulse 2s infinite;
+    }
+    
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+    
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    
+    .subtitle {
+      color: #94a3b8;
+      font-size: 0.875rem;
+      margin-left: 1.75rem;
+    }
+    
+    .diagram-container {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 1rem;
+      border: 1px solid #1e293b;
+      padding: 1.5rem;
+      overflow-x: auto;
+    }
+    
+    svg {
+      width: 100%;
+      min-width: 900px;
+      display: block;
+    }
+    
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
+      margin-top: 2rem;
+    }
+    
+    .card {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 0.75rem;
+      border: 1px solid #1e293b;
+      padding: 1.25rem;
+    }
+    
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+    
+    .card-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+    
+    .card-dot.cyan { background: #22d3ee; }
+    .card-dot.emerald { background: #34d399; }
+    .card-dot.violet { background: #a78bfa; }
+    .card-dot.amber { background: #fbbf24; }
+    .card-dot.rose { background: #fb7185; }
+    
+    .card h3 {
+      font-size: 0.875rem;
+      font-weight: 600;
+    }
+    
+    .card ul {
+      list-style: none;
+      color: #94a3b8;
+      font-size: 0.75rem;
+    }
+    
+    .card li {
+      margin-bottom: 0.375rem;
+    }
+    
+    .footer {
+      text-align: center;
+      margin-top: 1.5rem;
+      color: #475569;
+      font-size: 0.75rem;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 0.5rem;
+      margin-left: auto;
+      flex-shrink: 0;
+      align-items: center;
+    }
+    .toolbar-toggle {
+      background: transparent;
+      border: none;
+      color: #475569;
+      cursor: pointer;
+      font-size: 1.25rem;
+      line-height: 1;
+      padding: 0.25rem 0.5rem;
+      border-radius: 0.375rem;
+      transition: color 0.2s, background 0.2s;
+    }
+    .toolbar-toggle:hover { color: #94a3b8; background: rgba(30, 41, 59, 0.5); }
+    .toolbar-actions {
+      display: none;
+      gap: 0.5rem;
+    }
+    .toolbar.expanded .toolbar-actions { display: flex; }
+    .toolbar-actions button {
+      background: rgba(30, 41, 59, 0.8);
+      border: 1px solid #334155;
+      color: #94a3b8;
+      padding: 0.375rem 0.75rem;
+      border-radius: 0.375rem;
+      font-family: inherit;
+      font-size: 0.75rem;
+      cursor: pointer;
+      transition: all 0.2s;
+      white-space: nowrap;
+    }
+    .toolbar-actions button:hover {
+      background: rgba(51, 65, 85, 0.8);
+      color: white;
+      border-color: #475569;
+    }
+
+    @media print {
+      body { background: #020617; padding: 1rem; }
+      .toolbar { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container" id="report-container">
+    <div class="header">
+      <div class="header-row">
+        <div class="pulse-dot"></div>
+        <h1>LaneSure Claims Assistant: Architecture</h1>
+        <div class="toolbar">
+          <div class="toolbar-actions">
+            <button onclick="copyAsImage(this)">📋 Copy</button>
+            <button onclick="downloadPNG(this)">🖼️ PNG</button>
+            <button onclick="downloadPDF(this)">📄 PDF</button>
+          </div>
+          <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
+        </div>
+      </div>
+      <p class="subtitle">POST /ask on Google Cloud Run: role check → code-first router → SQL tools / calculator / rule tools or hybrid RAG with a supersession resolver → grounded composer → masking guard</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1240 870" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">
+        <defs>
+          <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+          </marker>
+          <marker id="arrow-small" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
+            <polygon points="0 0, 7 2.5, 0 5" fill="#64748b" />
+          </marker>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#grid)" />
+
+        <!-- ===================== BOUNDARIES ===================== -->
+        <rect x="168" y="62" width="836" height="616" rx="12" fill="rgba(251, 191, 36, 0.04)" stroke="#fbbf24" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="180" y="78" fill="#fbbf24" font-size="10" font-weight="600">Google Cloud Run · asia-south1 · 1 instance · 2 GiB · image built from Dockerfile (index + ONNX models baked in)</text>
+        <rect x="168" y="700" width="836" height="150" rx="12" fill="rgba(148, 163, 184, 0.04)" stroke="#94a3b8" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="180" y="716" fill="#94a3b8" font-size="10" font-weight="600">Offline on a laptop (once, results committed to git) · python -m app.rag.extract</text>
+
+        <!-- ===================== ARROWS (behind boxes) ===================== -->
+        <!-- ① clients → /ask -->
+        <line x1="150" y1="125" x2="150" y2="395" stroke="#22d3ee" stroke-width="1.5"/>
+        <line x1="140" y1="125" x2="150" y2="125" stroke="#22d3ee" stroke-width="1.5"/>
+        <line x1="140" y1="215" x2="150" y2="215" stroke="#22d3ee" stroke-width="1.5"/>
+        <line x1="140" y1="305" x2="150" y2="305" stroke="#22d3ee" stroke-width="1.5"/>
+        <line x1="140" y1="395" x2="150" y2="395" stroke="#22d3ee" stroke-width="1.5"/>
+        <line x1="150" y1="130" x2="198" y2="130" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="152" y="122" fill="#22d3ee" font-size="9">①</text>
+        <!-- ② /ask → Auth, ③ Auth → Router -->
+        <line x1="350" y1="130" x2="388" y2="130" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="361" y="122" fill="#94a3b8" font-size="9">②</text>
+        <line x1="540" y1="130" x2="578" y2="130" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="551" y="122" fill="#94a3b8" font-size="9">③</text>
+        <!-- router unmatched → LLM (dashed fallback) -->
+        <path d="M 700 100 L 700 44 L 1125 44 L 1125 178" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrowhead)"/>
+        <text x="780" y="40" fill="#94a3b8" font-size="8">unmatched question → LLM picks one route (JSON, validated)</text>
+        <!-- ④ router → tools -->
+        <line x1="640" y1="160" x2="640" y2="218" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="600" y="196" fill="#94a3b8" font-size="9">④ tools</text>
+        <path d="M 610 160 L 610 190 L 285 190 L 285 218" fill="none" stroke="#34d399" stroke-width="1.2" marker-end="url(#arrowhead)"/>
+        <path d="M 610 190 L 475 190 L 475 218" fill="none" stroke="#34d399" stroke-width="1.2" marker-end="url(#arrowhead)"/>
+        <!-- ④ router → RAG -->
+        <line x1="765" y1="160" x2="765" y2="338" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="769" y="200" fill="#94a3b8" font-size="9">④ doc</text>
+        <!-- tools → SQLite -->
+        <line x1="285" y1="282" x2="285" y2="338" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="290" y="315" fill="#94a3b8" font-size="8">SELECT · params</text>
+        <line x1="440" y1="282" x2="372" y2="345" stroke="#a78bfa" stroke-width="1.2" marker-end="url(#arrowhead)"/>
+        <!-- rule tools → RAG chunks -->
+        <line x1="665" y1="282" x2="665" y2="338" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrowhead)"/>
+        <text x="670" y="315" fill="#94a3b8" font-size="8">reads in-force rules</text>
+        <!-- ⑤ tools → composer, RAG → composer -->
+        <line x1="752" y1="250" x2="818" y2="250" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="776" y="243" fill="#94a3b8" font-size="9">⑤</text>
+        <path d="M 782 372 L 860 372 L 860 282" fill="none" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="866" y="330" fill="#94a3b8" font-size="8">⑤ EvidenceSet</text>
+        <!-- ⑥ composer ↔ LLM -->
+        <line x1="980" y1="250" x2="1028" y2="250" stroke="#fbbf24" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="990" y="243" fill="#94a3b8" font-size="9">⑥</text>
+        <!-- ⑦ composer → guard → reply -->
+        <line x1="900" y1="220" x2="900" y2="162" stroke="#fb7185" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="905" y="196" fill="#94a3b8" font-size="9">⑦</text>
+        <path d="M 900 100 L 900 88 L 275 88 L 275 98" fill="none" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="520" y="98" fill="#22d3ee" font-size="8">⑧ {answer, value, sources, refused}</text>
+        <!-- memory -->
+        <path d="M 752 140 L 795 140 L 795 460 L 818 460" fill="none" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrowhead)"/>
+        <!-- RAG → index, derived → index -->
+        <line x1="495" y1="522" x2="495" y2="568" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <line x1="640" y1="612" x2="602" y2="612" stroke="#a78bfa" stroke-width="1.2" marker-end="url(#arrowhead)"/>
+        <!-- secrets -->
+        <line x1="1028" y1="410" x2="1006" y2="410" stroke="#fb7185" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrowhead)"/>
+        <!-- offline: documents → extract → derived; documents → index at build -->
+        <line x1="360" y1="770" x2="418" y2="770" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <path d="M 710 740 L 710 652" fill="none" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="716" y="700" fill="#94a3b8" font-size="8">derived/*.json (git)</text>
+        <path d="M 280 738 L 280 690 L 450 690 L 450 652" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrowhead)"/>
+        <text x="290" y="684" fill="#94a3b8" font-size="8">text files ingested at image build</text>
+
+        <!-- ===================== CLIENTS ===================== -->
+        <rect x="20" y="100" width="120" height="50" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="80" y="120" fill="white" font-size="11" font-weight="600" text-anchor="middle">Customer</text>
+        <text x="80" y="136" fill="#94a3b8" font-size="8" text-anchor="middle">own claims only</text>
+        <rect x="20" y="190" width="120" height="50" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="80" y="210" fill="white" font-size="11" font-weight="600" text-anchor="middle">Claims Executive</text>
+        <text x="80" y="226" fill="#94a3b8" font-size="8" text-anchor="middle">contacts masked</text>
+        <rect x="20" y="280" width="120" height="50" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="80" y="300" fill="white" font-size="11" font-weight="600" text-anchor="middle">Claims Manager</text>
+        <text x="80" y="316" fill="#94a3b8" font-size="8" text-anchor="middle">full contacts + SIU</text>
+        <rect x="20" y="370" width="120" height="50" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="80" y="390" fill="white" font-size="11" font-weight="600" text-anchor="middle">Scorer / judges</text>
+        <text x="80" y="406" fill="#94a3b8" font-size="8" text-anchor="middle">tools/runner.py · /docs</text>
+
+        <!-- ===================== ROW 1: entry ===================== -->
+        <rect x="200" y="100" width="150" height="60" rx="6" fill="#0f172a"/>
+        <rect x="200" y="100" width="150" height="60" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="275" y="122" fill="white" font-size="11" font-weight="600" text-anchor="middle">FastAPI /ask</text>
+        <text x="275" y="137" fill="#94a3b8" font-size="8" text-anchor="middle">pydantic schema · 422</text>
+        <text x="275" y="150" fill="#94a3b8" font-size="8" text-anchor="middle">JSON log line / request</text>
+
+        <rect x="390" y="100" width="150" height="60" rx="6" fill="#0f172a"/>
+        <rect x="390" y="100" width="150" height="60" rx="6" fill="rgba(136, 19, 55, 0.4)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="465" y="122" fill="white" font-size="11" font-weight="600" text-anchor="middle">AuthContext</text>
+        <text x="465" y="137" fill="#94a3b8" font-size="8" text-anchor="middle">role + own policies/claims</text>
+        <text x="465" y="150" fill="#94a3b8" font-size="8" text-anchor="middle">built before any data read</text>
+
+        <rect x="580" y="100" width="172" height="60" rx="6" fill="#0f172a"/>
+        <rect x="580" y="100" width="172" height="60" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="666" y="122" fill="white" font-size="11" font-weight="600" text-anchor="middle">Router (code first)</text>
+        <text x="666" y="137" fill="#94a3b8" font-size="8" text-anchor="middle">regex ids · keyword rules · declines</text>
+        <text x="666" y="150" fill="#94a3b8" font-size="8" text-anchor="middle">11 routes</text>
+
+        <rect x="820" y="100" width="160" height="60" rx="6" fill="#0f172a"/>
+        <rect x="820" y="100" width="160" height="60" rx="6" fill="rgba(136, 19, 55, 0.4)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="900" y="122" fill="white" font-size="11" font-weight="600" text-anchor="middle">Guard</text>
+        <text x="900" y="137" fill="#94a3b8" font-size="8" text-anchor="middle">IDs masked for all roles</text>
+        <text x="900" y="150" fill="#94a3b8" font-size="8" text-anchor="middle">contacts by role · schema</text>
+
+        <!-- ===================== ROW 2: tools + composer ===================== -->
+        <rect x="200" y="220" width="170" height="62" rx="6" fill="#0f172a"/>
+        <rect x="200" y="220" width="170" height="62" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="285" y="240" fill="white" font-size="11" font-weight="600" text-anchor="middle">SQL tools</text>
+        <text x="285" y="255" fill="#94a3b8" font-size="8" text-anchor="middle">claim · search · approver</text>
+        <text x="285" y="268" fill="#94a3b8" font-size="8" text-anchor="middle">garage history · ownership</text>
+
+        <rect x="390" y="220" width="170" height="62" rx="6" fill="#0f172a"/>
+        <rect x="390" y="220" width="170" height="62" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="475" y="240" fill="white" font-size="11" font-weight="600" text-anchor="middle">Calculator</text>
+        <text x="475" y="255" fill="#94a3b8" font-size="8" text-anchor="middle">pure Python · rates.json</text>
+        <text x="475" y="268" fill="#94a3b8" font-size="8" text-anchor="middle">clause C8 order · total loss</text>
+
+        <rect x="580" y="220" width="172" height="62" rx="6" fill="#0f172a"/>
+        <rect x="580" y="220" width="172" height="62" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="666" y="240" fill="white" font-size="11" font-weight="600" text-anchor="middle">Rule tools</text>
+        <text x="666" y="255" fill="#94a3b8" font-size="8" text-anchor="middle">relief · approval limits</text>
+        <text x="666" y="268" fill="#94a3b8" font-size="8" text-anchor="middle">complaint date · labour rate</text>
+
+        <rect x="820" y="220" width="160" height="62" rx="6" fill="#0f172a"/>
+        <rect x="820" y="220" width="160" height="62" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="900" y="240" fill="white" font-size="11" font-weight="600" text-anchor="middle">Composer</text>
+        <text x="900" y="255" fill="#94a3b8" font-size="8" text-anchor="middle">LLM writes text only</text>
+        <text x="900" y="268" fill="#94a3b8" font-size="8" text-anchor="middle">code sets value + sources</text>
+
+        <!-- ===================== ROW 3: SQLite + RAG ===================== -->
+        <rect x="200" y="340" width="170" height="70" rx="6" fill="#0f172a"/>
+        <rect x="200" y="340" width="170" height="70" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="285" y="362" fill="white" font-size="11" font-weight="600" text-anchor="middle">Claims DB</text>
+        <text x="285" y="377" fill="#94a3b8" font-size="8" text-anchor="middle">SQLite · mode=ro</text>
+        <text x="285" y="390" fill="#94a3b8" font-size="8" text-anchor="middle">query_only · no LLM SQL</text>
+
+        <rect x="390" y="340" width="392" height="182" rx="8" fill="#0f172a"/>
+        <rect x="390" y="340" width="392" height="182" rx="8" fill="rgba(76, 29, 149, 0.25)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="586" y="357" fill="white" font-size="11" font-weight="600" text-anchor="middle">app/rag · retrieve() → EvidenceSet</text>
+        <!-- inner pipeline -->
+        <rect x="402" y="368" width="118" height="44" rx="4" fill="rgba(136, 19, 55, 0.35)" stroke="#fb7185" stroke-width="1"/>
+        <text x="461" y="384" fill="white" font-size="9" font-weight="600" text-anchor="middle">Hard filters</text>
+        <text x="461" y="396" fill="#94a3b8" font-size="7" text-anchor="middle">role · owner · status</text>
+        <text x="461" y="406" fill="#94a3b8" font-size="7" text-anchor="middle">insurer · version · dates</text>
+        <rect x="540" y="366" width="106" height="22" rx="4" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1"/>
+        <text x="593" y="381" fill="white" font-size="8" text-anchor="middle">BM25 + synonyms</text>
+        <rect x="540" y="392" width="106" height="22" rx="4" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1"/>
+        <text x="593" y="407" fill="white" font-size="8" text-anchor="middle">Qdrant · bge-small</text>
+        <rect x="664" y="368" width="108" height="44" rx="4" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1"/>
+        <text x="718" y="386" fill="white" font-size="9" font-weight="600" text-anchor="middle">RRF k=60</text>
+        <text x="718" y="400" fill="#94a3b8" font-size="7" text-anchor="middle">+ id/version/tier boosts</text>
+        <line x1="520" y1="390" x2="538" y2="378" stroke="#64748b" stroke-width="1" marker-end="url(#arrow-small)"/>
+        <line x1="520" y1="390" x2="538" y2="403" stroke="#64748b" stroke-width="1" marker-end="url(#arrow-small)"/>
+        <line x1="646" y1="378" x2="662" y2="386" stroke="#64748b" stroke-width="1" marker-end="url(#arrow-small)"/>
+        <line x1="646" y1="403" x2="662" y2="395" stroke="#64748b" stroke-width="1" marker-end="url(#arrow-small)"/>
+        <rect x="402" y="432" width="118" height="44" rx="4" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1"/>
+        <text x="461" y="450" fill="white" font-size="9" font-weight="600" text-anchor="middle">Cross-encoder</text>
+        <text x="461" y="463" fill="#94a3b8" font-size="7" text-anchor="middle">MiniLM rerank top 20</text>
+        <rect x="540" y="432" width="128" height="44" rx="4" fill="rgba(251, 146, 60, 0.25)" stroke="#fb923c" stroke-width="1"/>
+        <text x="604" y="450" fill="white" font-size="9" font-weight="600" text-anchor="middle">Resolver</text>
+        <text x="604" y="463" fill="#94a3b8" font-size="7" text-anchor="middle">withdraws · replaces · amends</text>
+        <text x="604" y="472" fill="#94a3b8" font-size="7" text-anchor="middle">loss/intimation windows</text>
+        <rect x="684" y="432" width="88" height="44" rx="4" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="728" y="450" fill="white" font-size="9" font-weight="600" text-anchor="middle">Evidence</text>
+        <text x="728" y="463" fill="#94a3b8" font-size="7" text-anchor="middle">+ claim file</text>
+        <text x="728" y="472" fill="#94a3b8" font-size="7" text-anchor="middle">+ unavailable</text>
+        <path d="M 718 412 L 718 422 L 461 422 L 461 430" fill="none" stroke="#64748b" stroke-width="1" marker-end="url(#arrow-small)"/>
+        <line x1="520" y1="454" x2="538" y2="454" stroke="#64748b" stroke-width="1" marker-end="url(#arrow-small)"/>
+        <line x1="668" y1="454" x2="682" y2="454" stroke="#64748b" stroke-width="1" marker-end="url(#arrow-small)"/>
+        <text x="586" y="500" fill="#94a3b8" font-size="8" text-anchor="middle">contacts masked by role in returned chunks · BM25-only fallback</text>
+        <text x="586" y="512" fill="#94a3b8" font-size="8" text-anchor="middle">recall@5 0.917 visible · 0.968 hidden · 0 filter errors</text>
+
+        <!-- memory -->
+        <rect x="820" y="430" width="160" height="60" rx="6" fill="#0f172a"/>
+        <rect x="820" y="430" width="160" height="60" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="900" y="452" fill="white" font-size="11" font-weight="600" text-anchor="middle">Memory</text>
+        <text x="900" y="467" fill="#94a3b8" font-size="8" text-anchor="middle">conversation → last claim</text>
+        <text x="900" y="479" fill="#94a3b8" font-size="8" text-anchor="middle">same user only · 6 h TTL</text>
+
+        <!-- ===================== ROW 4: stores ===================== -->
+        <rect x="390" y="570" width="212" height="82" rx="6" fill="#0f172a"/>
+        <rect x="390" y="570" width="212" height="82" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="496" y="590" fill="white" font-size="11" font-weight="600" text-anchor="middle">index/</text>
+        <text x="496" y="605" fill="#94a3b8" font-size="8" text-anchor="middle">948 chunks · full metadata</text>
+        <text x="496" y="618" fill="#94a3b8" font-size="8" text-anchor="middle">relations.json · Qdrant (embedded)</text>
+        <text x="496" y="631" fill="#94a3b8" font-size="8" text-anchor="middle">ONNX models · built at image build</text>
+        <text x="496" y="644" fill="#a78bfa" font-size="7" text-anchor="middle">SIU text: runtime only, managers</text>
+
+        <rect x="640" y="570" width="140" height="82" rx="6" fill="#0f172a"/>
+        <rect x="640" y="570" width="140" height="82" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="710" y="590" fill="white" font-size="11" font-weight="600" text-anchor="middle">derived/</text>
+        <text x="710" y="605" fill="#94a3b8" font-size="8" text-anchor="middle">OCR · vision · ASR</text>
+        <text x="710" y="618" fill="#94a3b8" font-size="8" text-anchor="middle">text + confidence</text>
+        <text x="710" y="631" fill="#94a3b8" font-size="8" text-anchor="middle">or 'unavailable'</text>
+        <text x="710" y="644" fill="#a78bfa" font-size="7" text-anchor="middle">Aadhaar/PAN redacted</text>
+
+        <!-- ===================== OFFLINE ===================== -->
+        <rect x="200" y="740" width="160" height="62" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="280" y="760" fill="white" font-size="11" font-weight="600" text-anchor="middle">data/documents</text>
+        <text x="280" y="775" fill="#94a3b8" font-size="8" text-anchor="middle">PDF · DOCX · XLSX · CSV · MD</text>
+        <text x="280" y="788" fill="#94a3b8" font-size="8" text-anchor="middle">scans · JPG · PNG · WAV</text>
+
+        <rect x="420" y="740" width="300" height="78" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="570" y="760" fill="white" font-size="11" font-weight="600" text-anchor="middle">Extract (app/rag/extract.py)</text>
+        <text x="570" y="775" fill="#94a3b8" font-size="8" text-anchor="middle">Tesseract + Poppler OCR (scans, images, embedded tables)</text>
+        <text x="570" y="788" fill="#94a3b8" font-size="8" text-anchor="middle">faster-whisper (helpline call) · Claude vision (handwriting)</text>
+        <text x="570" y="801" fill="#94a3b8" font-size="8" text-anchor="middle">own OCR beats a scan's embedded text layer · ₹ fixes only</text>
+
+        <!-- ===================== EXTERNAL ===================== -->
+        <rect x="1030" y="180" width="195" height="150" rx="6" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="1127" y="200" fill="white" font-size="11" font-weight="600" text-anchor="middle">LLM provider chain</text>
+        <text x="1127" y="220" fill="#94a3b8" font-size="8" text-anchor="middle">1 · Groq (if key)</text>
+        <text x="1127" y="234" fill="#94a3b8" font-size="8" text-anchor="middle">2 · OpenRouter :free</text>
+        <text x="1127" y="246" fill="#94a3b8" font-size="8" text-anchor="middle">Nemotron · Gemma 4</text>
+        <text x="1127" y="260" fill="#94a3b8" font-size="8" text-anchor="middle">3 · Claude Opus 5.5</text>
+        <text x="1127" y="272" fill="#94a3b8" font-size="8" text-anchor="middle">Anthropic SDK · refusal fallback</text>
+        <text x="1127" y="286" fill="#94a3b8" font-size="8" text-anchor="middle">4 · template answer</text>
+        <text x="1127" y="304" fill="#fbbf24" font-size="7" text-anchor="middle">cache · cooldown on 429 / daily cap</text>
+        <text x="1127" y="316" fill="#fbbf24" font-size="7" text-anchor="middle">never computes amounts</text>
+
+        <rect x="1030" y="380" width="195" height="62" rx="6" fill="rgba(136, 19, 55, 0.4)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="1127" y="400" fill="white" font-size="11" font-weight="600" text-anchor="middle">Secret Manager</text>
+        <text x="1127" y="415" fill="#94a3b8" font-size="8" text-anchor="middle">OpenRouter · Anthropic keys</text>
+        <text x="1127" y="428" fill="#94a3b8" font-size="8" text-anchor="middle">SIU PDF password</text>
+
+        <!-- ===================== LEGEND (outside boundaries) ===================== -->
+        <text x="1030" y="480" fill="white" font-size="10" font-weight="600">Legend</text>
+        <rect x="1030" y="492" width="16" height="10" rx="2" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1"/>
+        <text x="1052" y="500" fill="#94a3b8" font-size="8">Client / source data</text>
+        <rect x="1030" y="508" width="16" height="10" rx="2" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1"/>
+        <text x="1052" y="516" fill="#94a3b8" font-size="8">Service / code step</text>
+        <rect x="1030" y="524" width="16" height="10" rx="2" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="1052" y="532" fill="#94a3b8" font-size="8">Store / index</text>
+        <rect x="1030" y="540" width="16" height="10" rx="2" fill="rgba(136, 19, 55, 0.4)" stroke="#fb7185" stroke-width="1"/>
+        <text x="1052" y="548" fill="#94a3b8" font-size="8">Security / privacy</text>
+        <rect x="1030" y="556" width="16" height="10" rx="2" fill="rgba(8, 51, 68, 0.4)" stroke="#38bdf8" stroke-width="1"/>
+        <text x="1052" y="564" fill="#94a3b8" font-size="8">In-memory state</text>
+        <rect x="1030" y="572" width="16" height="10" rx="2" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1"/>
+        <text x="1052" y="580" fill="#94a3b8" font-size="8">Managed / external</text>
+        <rect x="1030" y="588" width="16" height="10" rx="2" fill="rgba(251, 146, 60, 0.25)" stroke="#fb923c" stroke-width="1"/>
+        <text x="1052" y="596" fill="#94a3b8" font-size="8">Rule resolution</text>
+        <line x1="1030" y1="610" x2="1046" y2="610" stroke="#64748b" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="1052" y="613" fill="#94a3b8" font-size="8">Fallback / build-time / config</text>
+        <text x="1030" y="632" fill="#94a3b8" font-size="8">① → ⑧ request order</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-header"><div class="card-dot violet"></div><h3>Retrieval design</h3></div>
+        <ul>
+          <li>• Structure-aware chunks: clause, schedule row, endorsement, circular paragraph, bulletin event, sheet!range, mm:ss</li>
+          <li>• Hard filters before ranking: role, record owner, status, insurer, wording version, loss/intimation windows</li>
+          <li>• BM25 + embedded Qdrant (bge-small) fused by RRF, then a MiniLM cross-encoder</li>
+          <li>• Resolver follows withdraws / replaces / amends / cross-references from the documents' own words</li>
+          <li>• Unreadable sources returned as 'unavailable': the app says so instead of guessing</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header"><div class="card-dot emerald"></div><h3>Correctness by code</h3></div>
+        <ul>
+          <li>• Amounts, counts, dates and approvers are computed in Python, never by the LLM</li>
+          <li>• Limits are read from the in-force circulars at runtime (relief days, approval limits, grievance days)</li>
+          <li>• rates.json: every rate carries its file and clause</li>
+          <li>• LLM only phrases document answers; code sets value and sources</li>
+          <li>• 110 / 110 checked scenario points locally; 147 tests</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header"><div class="card-dot rose"></div><h3>Privacy &amp; safety</h3></div>
+        <ul>
+          <li>• Role checked before any data is read; ownership enforced inside every tool</li>
+          <li>• Aadhaar/PAN never shown (redacted at extraction); contacts masked by role, twice</li>
+          <li>• SIU file decrypted at runtime for managers only; its password never indexed</li>
+          <li>• Planted instructions in records and archive are data: flagged, never followed</li>
+          <li>• Read-only SQLite, parameterised SQL, no free-form SQL from the model</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="footer">LaneSure claims assistant · FDE Academy Hackathon RAGnarök · branch feat/rag-pipeline · December 2026</p>
+  </div>
+
+  <script>
+    async function copyAsImage(btn) {
+      const orig = btn.textContent;
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        btn.textContent = '✓ Copied!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPNG(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const link = document.createElement('a');
+        link.download = 'diagram.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPDF(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const imgData = canvas.toDataURL('image/png');
+        const { jsPDF } = window.jspdf;
+        const orientation = canvas.width > canvas.height ? 'landscape' : 'portrait';
+        const pdf = new jsPDF({ orientation, unit: 'px', format: [canvas.width, canvas.height], hotfixes: ['px_scaling'] });
+        pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+        pdf.save('diagram.pdf');
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+  </script>
+</body>
+</html>

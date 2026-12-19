@@ -12,8 +12,11 @@
    "confidence": 95.5,
    "confidence_label": "high",
    "words": 138,
-   "text": "LaneSure General Insurance Limited\nCircular LS/CL/2026/41\nDate: 1 December 2026\nTo: All claims executives, surveyors and claims managers\nSubject: Relief for heavy-rainfall losses in Region\nWest-3\n1. This circular applies to own-damage losses caused by heavy rainfall\nbetween 20 November 2026 and 30 November 2026 in Pune, Kolhapur and\nSatara.\n2. For these losses, a claim intimated within 30 days of the loss is treated as\nintimated on time, whatever the wording's intimation clause says.\n3. Where the assessed payable amount is up to %50,000, the claim may be\nsettled on photographs without a physical survey.\n4. All other terms of the policy wording, including exception E4 on water\ndamage to the engine, continue to apply.\nHead of Claims\nLaneSure General Insurance Limited\nFictional document created for the RAGnarok hackathon. LaneSure General\nInsurance is not a real company."
+   "text": "LaneSure General Insurance Limited\nCircular LS/CL/2026/41\nDate: 1 December 2026\nTo: All claims executives, surveyors and claims managers\nSubject: Relief for heavy-rainfall losses in Region\nWest-3\n1. This circular applies to own-damage losses caused by heavy rainfall\nbetween 20 November 2026 and 30 November 2026 in Pune, Kolhapur and\nSatara.\n2. For these losses, a claim intimated within 30 days of the loss is treated as\nintimated on time, whatever the wording's intimation clause says.\n3. Where the assessed payable amount is up to ₹50,000, the claim may be\nsettled on photographs without a physical survey.\n4. All other terms of the policy wording, including exception E4 on water\ndamage to the engine, continue to apply.\nHead of Claims\nLaneSure General Insurance Limited\nFictional document created for the RAGnarok hackathon. LaneSure General\nInsurance is not a real company.",
+   "normalised": [
+    "1 misread rupee sign(s) normalised"
+   ]
   }
  ],
- "created": "2026-12-19T02:56:43"
+ "created": "2026-12-19T03:52:16"
 }

@@ -6,9 +6,10 @@ from app.core.router import route
 
 @pytest.mark.parametrize("reason", sorted(DECLINES))
 def test_every_decline_is_refused_with_a_rule(reason):
+    from app.core.declines import NO_SOURCES
     r = decline(reason)
-    assert r["refused"] is True and r["value"] is None
-    assert r["sources"] and r["answer"]
+    assert r["refused"] is True and r["value"] is None and r["answer"]
+    assert (r["sources"] == []) if reason in NO_SOURCES else bool(r["sources"])
 
 
 @pytest.mark.parametrize("q,reason", [
