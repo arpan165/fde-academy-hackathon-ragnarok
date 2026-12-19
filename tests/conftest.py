@@ -2,6 +2,8 @@
 import os
 import pytest
 
+os.environ.setdefault("UI_ENABLED", "false")  # tests never start the Streamlit child process
+
 
 # Application tracing is enabled in deployed environments, but tests should not
 # upload prompts, responses, or test data to an external observability service.
