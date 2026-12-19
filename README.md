@@ -49,6 +49,17 @@ audio: `python -m app.rag.extract` (needs Tesseract + Poppler; `faster-whisper` 
 set `LANGSMITH_API_KEY`, `LANGSMITH_TRACING=true`, and `LANGSMITH_PROJECT=lanesure`. The request pipeline and
 LLM calls are traced automatically; `LANGSMITH_ENDPOINT` is optional for the default cloud endpoint.
 
+## MCP server
+
+The same authorized LaneSure pipeline is available to MCP clients through `app/mcp_server.py`:
+
+```bash
+python -m app.mcp_server
+```
+
+It exposes `ask_lanesure` and `lanesure_health` over stdio. Configure an MCP client to launch the command from the
+repository root, and keep `app/.env` available so the server can load the same keys and LangSmith settings.
+
 ## Results
 
 | Test | Result |

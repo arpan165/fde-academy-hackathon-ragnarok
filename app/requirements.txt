@@ -17,3 +17,4 @@ httpx
 streamlit>=1.40
 requests>=2.31
 redis>=5.0
+mcp[cli]
