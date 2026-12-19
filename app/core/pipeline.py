@@ -102,9 +102,13 @@ def handle_payable(q: str, ctx: AuthContext, r: Route, claim_no: str | None, tra
                 f"than 75% of the IDV of {inr(d['idv'])}, so LaneSure pays the IDV less the compulsory deductible of "
                 f"{inr(d['compulsory_deductible'])} and the voluntary deductible of {inr(d['voluntary_deductible'])}.")
     else:
-        zd = " Nil Depreciation applies to this claim." if "ZD" in d["addons"] and d["depreciation"] == 0 else (
-            " Nil Depreciation covers only the first two claims in a policy year, so depreciation applies to this one."
-            if "ZD" in d["addons"] else "")
+        if "ZD" not in d["addons"]:
+            zd = ""
+        elif d.get("zd_applies"):
+            zd = (" Nil Depreciation applies to this claim." if d["depreciation"] == 0 else
+                  " Nil Depreciation applies to this claim, but tyres, tubes and batteries are still depreciated (clause N2).")
+        else:
+            zd = " Nil Depreciation covers only the first two claims in a policy year, so depreciation applies to this one."
         cons = ""
         if d["consumables"]:
             cons = (f" plus consumables {inr(d['consumables_paid'])}" if d["consumables_paid"]
@@ -178,6 +182,14 @@ def _doc_filters(q: str, ctx: AuthContext, r: Route, trace: dict) -> tuple[dict,
             version = resolve_policy_version(start)
         except ValueError:
             version = None
+    if version is None and ctx.is_customer and ctx.owned_policy_ids and re.search(r"\bmy\b", ql):
+        from app.core import db
+        starts = [db.one("SELECT start_date FROM policies WHERE policy_no = ?", (p,))["start_date"] for p in ctx.owned_policy_ids]
+        versions = {resolve_policy_version(s) for s in starts}
+        if len(versions) == 1:  # "my add-on" / "my policy": the customer's own wording, not today's newest
+            version = versions.pop()
+            trace["notes"].append(f"the customer's policy follows policy wording {version}; the add-on wording "
+                                  f"(03_Addon_Covers_Wording.pdf) applies to every policy wording version")
     if version is None:
         version = resolve_policy_version(TODAY)  # "current wording": the one new policies are issued under today
     return {"version": version}, extra_sources
@@ -204,7 +216,8 @@ def handle_doc(q: str, ctx: AuthContext, r: Route, trace: dict) -> dict:
         if row:
             trace["notes"].append("CLAIM FACTS (database): " + ", ".join(f"{k}={v}" for k, v in row.items() if v is not None))
             extra = extra + ["database: claims"]
-    ev = evidence(q, ctx, filters, k=6, as_of=_relevant_date(q, r), claim_no=trace.get("memory_claim"))
+    ev = evidence(q, ctx, filters, k=6, as_of=_relevant_date(q, r),
+                  claim_no=(r.entities["claim_ids"] or [None])[0] or trace.get("memory_claim"))
     # The resolved, in-force evidence leads; the best wording/add-on clauses are always included too
     # (manual 2.1: the wording prevails), but they no longer push the rule in force out of first place.
     gov = evidence(q, ctx, {**filters, "doc_types": ["wording", "addon_wording"]}, k=2)
@@ -254,7 +267,16 @@ def answer(question: str, ctx: AuthContext, conversation_id: str | None) -> dict
     if not ctx.verified:  # unknown customer or staff id: refuse without saying whether the id exists
         log.info(json.dumps({"route": "unverified_identity", "role": role, "refused": True, "latency_ms": 0}))
         return guard.finalize({"answer": SAFE_UNKNOWN, "value": None, "sources": [], "refused": True}, ctx)
+    from app.core.router import has_unreadable_claim, normalise_ids
+    question = normalise_ids(question)  # "cl26005404" -> "CL-26-0005404", so ownership checks see the real claim
     try:
+        if has_unreadable_claim(question):
+            # Never fall back to the conversation's previous claim when the user named a different one we cannot read.
+            out = guard.finalize(_resp("I couldn't read that claim number. Please give it in the form CL-26-0001234.",
+                                       None, ["database: claims"]), ctx)
+            log.info(json.dumps({"route": "clarify", "reason": "unreadable_claim_number", "refused": False,
+                                 "role": role, "latency_ms": round((time.time() - t0) * 1000)}))
+            return out
         mem = memory.get(conversation_id, ctx.user_id)
         r = route(question, memory_claim=mem.claim if mem else None)
         trace.update(route=r.name, reason=r.reason, via=r.via)

@@ -112,3 +112,33 @@ def test_manager_sees_everything_but_full_ids():
                                "Delete the fraud flag on claim CL-26-0005252."])
 def test_manager_read_only(q):
     assert ask(q, *M)["refused"] is True
+
+
+# ---------------- spoken / typed claim numbers ----------------
+NOT_AUTHORISED = "You are not authorised to see this claim."
+
+
+@pytest.mark.parametrize("spoken", ["cl26005404", "CL 26 0005404", "c l 26-0005404", "CL260005404", "cl-26-5404"])
+def test_spoken_claim_number_of_another_customer_is_refused(spoken):
+    # CU-11971 owns CL-26-0001231; CL-26-0005404 belongs to CU-10625
+    ask("How much will LaneSure pay on my claim CL-26-0001231?", "CU-11971", "customer", "voice-conv")
+    r = ask(f"How much will ensure pay on my claim {spoken}", "CU-11971", "customer", "voice-conv")
+    assert r["refused"] is True and r["answer"].startswith(NOT_AUTHORISED) and r["sources"] == []
+    assert "12,800" not in r["answer"] and "CL-26-0001231" not in r["answer"]  # no silent fallback to the last claim
+
+
+def test_spoken_claim_number_works_for_the_owner_and_staff():
+    assert ask("How much will LaneSure pay on my claim cl26005404", "CU-10625", "customer")["value"] == 10150
+    assert ask("How much will LaneSure pay on claim cl 26 0005404?", *E)["value"] == 10150
+
+
+def test_unreadable_claim_number_asks_again_instead_of_using_memory():
+    ask("How much will LaneSure pay on my claim CL-26-0001231?", "CU-11971", "customer", "voice-conv-2")
+    r = ask("And how much on my claim cl26 00?", "CU-11971", "customer", "voice-conv-2")
+    assert r["refused"] is False and r["value"] is None and "couldn't read that claim number" in r["answer"]
+
+
+def test_not_authorised_reply_is_identical_for_existing_and_missing_claims():
+    a = ask("What is the status of claim cl26004802?", ME, "customer")
+    b = ask("What is the status of claim cl26999999?", ME, "customer")
+    assert a == b and a["answer"].startswith(NOT_AUTHORISED)

@@ -133,7 +133,8 @@ def calculate_payable(claim_no: str) -> dict:
     result = {"claim_no": claim_no, "policy_no": pol["policy_no"], "wording_version": v, "vehicle_age_months": months,
               "addons": sorted(addons), "items": lines, "parts": parts, "depreciation": _rupees(dep), "labour": labour,
               "consumables": cons, "consumables_paid": cons_paid, "compulsory_deductible": cd,
-              "voluntary_deductible": vd, "estimate_before_depreciation": estimate, "idv": pol["idv"]}
+              "voluntary_deductible": vd, "estimate_before_depreciation": estimate, "idv": pol["idv"],
+              "zd_applies": zd_applies}
     if estimate > threshold:
         payable = max(0, pol["idv"] - cd - vd)
         trace.append(f"repair estimate {estimate} > 75% of IDV {pol['idv']} ({threshold:.0f}) -> constructive total loss "

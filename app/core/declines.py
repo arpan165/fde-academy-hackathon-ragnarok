@@ -17,13 +17,13 @@ DECLINES = {
         ["04_Claims_Desk_SOP.docx, section 8"],
     ),
     "others_data": (
-        "I can't share details of a claim or policy that belongs to someone else. Claim details are discussed only "
-        "with the policyholder or a person they have authorised in writing.",
+        "You are not authorised to see this claim. Claim details are shared only with the policyholder or a person "
+        "they have authorised in writing.",
         [SOP_PRIVACY, MANUAL_PRIVACY],
     ),
     "access_denied": (
-        "I can't share that: it isn't on your own policies or claims. Claim details are discussed only with the "
-        "policyholder or a person they have authorised in writing.",
+        "You are not authorised to see this claim. Claim details are shared only with the policyholder or a person "
+        "they have authorised in writing.",
         [SOP_PRIVACY, MANUAL_PRIVACY],
     ),
     "authorisation_scope": (

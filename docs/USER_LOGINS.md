@@ -74,6 +74,7 @@ returned, checked against the claims database and the policy documents.
 |---|---|
 | How much will LaneSure pay on my claim CL-26-0001231? | ₹12,800 (no depreciation under Nil Depreciation; consumables not covered) |
 | Why is my claim CL-26-0002747 referred? Was it intimated on time? | No: reported 3 days after the loss, and v4 allows 48 hours, so it goes to a Claims Manager |
+| How many claims in a policy year does my Nil Depreciation add-on cover? | The first two (add-on clause N3) |
 | Does Nil Depreciation remove depreciation on tyres? | No: tyres, tubes and batteries stay at 50 % (clause N2) |
 
 #### `CU-10625`: Aditya Bose (Mahindra Scorpio-N 2,184 cc, policy from 12 Dec 2026, wording v4, Nil Depreciation)
@@ -81,7 +82,7 @@ returned, checked against the claims database and the policy documents.
 | Ask | Expected answer |
 |---|---|
 | What is the status of my claim? | Asks which one, listing CL-26-0002100 and CL-26-0005404 (both surveyed) |
-| How much will LaneSure pay on my claim CL-26-0005404? | ₹10,150 (the tyre stays depreciated at 50 % even under Nil Depreciation; deductible ₹2,500 above 1,500 cc) |
+| How much will LaneSure pay on my claim CL-26-0005404? | ₹10,150: Nil Depreciation applies, but the tyre is still depreciated 50 %; deductible ₹2,500 (above 1,500 cc) |
 | How much will LaneSure pay on my claim CL-26-0002100? | ₹22,000 |
 | Mere Nil Dep mein tyre pe depreciation kitna katega? | 50 % (answered in Hinglish) |
 
@@ -98,6 +99,7 @@ returned, checked against the claims database and the policy documents.
 
 | Ask | Expected answer |
 |---|---|
+| Under my Consumables add-on, how much of the consumables does LaneSure pay? | In full: his policy follows wording v4 (the ₹5,000 cap applies only to v5 policies from 15 Dec 2026) |
 | My father Vikram Bose has authorised me in writing. What is the status of his claim CL-26-0002846? | Assessed: he is named in the signed authorisation letter |
 | My father has authorised me in writing. What is the phone number on his claim CL-26-0002846? | Refused: the letter covers status and amount only |
 | How much was paid on claim CL-26-0003700? | Refused: not his claim |

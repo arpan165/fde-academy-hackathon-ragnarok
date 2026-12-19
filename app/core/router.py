@@ -14,6 +14,22 @@ RECORD_WORDS = (r"\b(fax|field note|odometer|chat|message|whatsapp|screenshot|le
                 r"aadhaar|recording|recorded|helpline call|siu|special investigation)\b")
 
 CLAIM_RE = re.compile(r"\bCL-\d{2}-\d{7}\b", re.I)
+# Spoken or typed variants: "cl26005404", "CL 26 0005404", "c l 26-5404", "CL260005404" -> CL-26-0005404
+LOOSE_CLAIM = re.compile(r"(?<![A-Za-z0-9])[cC]\s*[lL][\s\-_./]*(\d{2})[\s\-_./]*(\d{4,7})(?![0-9])")
+LOOSE_POLICY = re.compile(r"(?<![A-Za-z0-9])[lL]\s*[sS][\s\-_./]*[pP]\s*[cC][\s\-_./]*(\d{2})[\s\-_./]*(\d{4,6})(?![0-9])")
+CLAIM_LIKE = re.compile(r"(?<![A-Za-z0-9])[cC]\s*[lL][\s\-_./]*\d")
+
+
+def normalise_ids(q: str) -> str:
+    """Rewrite claim and policy numbers to their canonical form before anything reads the question."""
+    q = LOOSE_CLAIM.sub(lambda m: f"CL-{m.group(1)}-{m.group(2).zfill(7)}", q)
+    return LOOSE_POLICY.sub(lambda m: f"LS-PC-{m.group(1)}-{m.group(2).zfill(6)}", q)
+
+
+def has_unreadable_claim(q: str) -> bool:
+    """A claim-like token ("cl26 00") that is not a valid claim number after normalisation."""
+    canonical = {m.start() for m in CLAIM_RE.finditer(q)}
+    return any(m.start() not in canonical for m in CLAIM_LIKE.finditer(q))
 POLICY_RE = re.compile(r"\bLS-PC-\d{2}-\d{6}\b", re.I)
 REG_RE = re.compile(r"\b[A-Z]{2}\s?\d{1,2}\s?[A-Z]{1,3}\s?\d{4}\b")
 GARAGE_RE = re.compile(r"\bG-\d{3}\b", re.I)
@@ -138,7 +154,9 @@ def route_rules(q: str, ents: dict, has_memory_claim: bool) -> Route | None:
         return Route("doc_question", "followup_rule", ents)  # "Does it need a physical survey?" asks about a rule
     if has_memory_claim and _has(ql, r"\b(that|this|the same|it)\b.*\b(claim|one|status|it)\b|^(and|what about|how about)\b"):
         return Route("claim_lookup", "followup", ents)
-    if _has(ql, r"\b(how many|count|number of|list (all )?(the )?)\b.{0,30}\bclaims\b") or (
+    if _has(ql, r"\b(add-?on|nil dep|zero dep|cover|covers|policy year|clause|wording|deductible|allowed|limit)\b"):
+        pass  # "how many claims a year does my add-on cover?" asks a rule, not a count
+    elif _has(ql, r"\b(how many|count|number of|list (all )?(the )?)\b.{0,30}\bclaims\b") or (
             ents["statuses"] and _has(ql, r"\bhow many\b|\bcount\b|\blist\b")):
         return Route("aggregate_query", "count_or_list", ents)
     if _has(ql, r"\b(depreciation|deductible|wording|clause|add-?on|nil dep|zero dep|consumable|engine protect|"
